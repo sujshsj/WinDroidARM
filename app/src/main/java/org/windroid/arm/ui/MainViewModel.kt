@@ -24,22 +24,33 @@ import org.windroid.arm.iso.IsoState
 import org.windroid.arm.iso.IsoStatus
 import org.windroid.arm.iso.OfficialMicrosoftDownloadPolicy
 import org.windroid.arm.iso.WindowsIsoManager
+import org.windroid.arm.nativecore.BootPreflightReportSnapshot
 import org.windroid.arm.nativecore.CompatProfileEntry
 import org.windroid.arm.nativecore.FullDeviceReport
 import org.windroid.arm.nativecore.NativeBridge
 import org.windroid.arm.nativecore.NativeJsonParser
+import org.windroid.arm.nativecore.UefiFirmwareSnapshot
+import org.windroid.arm.nativecore.VirtualDiskSnapshot
 import org.windroid.arm.nativecore.VmConfiguration
 import org.windroid.arm.vm.AvfRuntimeProbe
 import org.windroid.arm.vm.VmController
+import org.windroid.arm.vm.VmWorkspaceManager
 
 data class MainUiState(
     val isScanning: Boolean = false,
     val isExportingLogs: Boolean = false,
+    val isPreparingAsset: Boolean = false,
     val lastExportMessage: String = "",
     val nativeLoaded: Boolean = NativeBridge.isLoaded,
     val report: FullDeviceReport = FullDeviceReport(),
     val compatProfiles: List<CompatProfileEntry> = emptyList(),
     val isoStatus: IsoStatus = IsoStatus(),
+    val virtualDisk: VirtualDiskSnapshot? = null,
+    val uefiCode: UefiFirmwareSnapshot? = null,
+    val uefiVars: UefiFirmwareSnapshot? = null,
+    val swtpmSocketPath: String = "",
+    val bootPreflight: BootPreflightReportSnapshot = BootPreflightReportSnapshot(),
+    val showLaunchSpecDialog: Boolean = false,
     val canResumeSavedDownload: Boolean = false,
     val isMeteredNetwork: Boolean = false,
     val availableIsoStorageBytes: Long = 0L,
@@ -62,6 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val collector = DeviceInfoCollector(application)
     private val isoManager = WindowsIsoManager(application)
     private val downloadStore = IsoDownloadStateStore(application)
+    private val workspace = VmWorkspaceManager(application)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -69,9 +81,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val savedDownload = downloadStore.load()
         val existingIso = isoManager.detectExistingIso(savedDownload)
+        val existingDisk = workspace.findExistingDisk()
+        val existingCode = workspace.findExistingUefiCode()
+        val existingVars = workspace.findExistingUefiVars()
         _uiState.update {
             it.copy(
                 isoStatus = existingIso,
+                virtualDisk = existingDisk,
+                uefiCode = existingCode,
+                uefiVars = existingVars,
                 canResumeSavedDownload = savedDownload != null && savedDownload.userConfirmed && savedDownload.url.isNotBlank() && existingIso.state == IsoState.PAUSED,
                 availableIsoStorageBytes = isoManager.availableStorageBytes(),
                 isMeteredNetwork = isActiveNetworkMetered(),
@@ -169,6 +187,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     statusBanner = parsed?.compatibility?.summary ?: "Scan failed to parse native report."
                 )
             }
+            runBootPreflightTest()
         }
     }
 
@@ -386,7 +405,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 vmStateLabel = snap.vmStateLabel,
                 graphicsStatus = snap.graphicsStatus,
                 isoStatus = snap.isoStatus,
-                fallbackLogs = snap.logsText
+                fallbackLogs = snap.logsText,
+                preflight = snap.bootPreflight
             )
             _uiState.update {
                 it.copy(
@@ -409,7 +429,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 vmStateLabel = snap.vmStateLabel,
                 graphicsStatus = snap.graphicsStatus,
                 isoStatus = snap.isoStatus,
-                fallbackLogs = snap.logsText
+                fallbackLogs = snap.logsText,
+                preflight = snap.bootPreflight
             )
             _uiState.update {
                 it.copy(
@@ -437,7 +458,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 graphicsStatus = snap.graphicsStatus,
                 isoStatus = snap.isoStatus,
                 nativeLogs = nativeLogs,
-                appLogcat = logcat
+                appLogcat = logcat,
+                preflight = snap.bootPreflight
             )
             _uiState.update {
                 it.copy(
@@ -448,6 +470,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             launch(Dispatchers.Main) { onReady(text) }
         }
     }
+
+    fun createSparseGptDisk() {
+        val diskGb = _uiState.value.vmConfig.diskSizeGb.coerceIn(20L, 256L)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPreparingAsset = true, statusBanner = "Creating ${diskGb} GiB sparse GPT disk image…") }
+            val result = workspace.createSparseGptDisk(diskGb)
+            _uiState.update {
+                it.copy(
+                    isPreparingAsset = false,
+                    virtualDisk = if (result.error.isBlank()) result else it.virtualDisk,
+                    statusBanner = if (result.error.isBlank()) {
+                        "Created sparse GPT disk (${diskGb} GiB virtual, ${result.allocatedBytes / 1024} KiB on disk)."
+                    } else {
+                        "Disk creation failed: ${result.error}"
+                    }
+                )
+            }
+            runBootPreflightTest()
+        }
+    }
+
+    fun importUefiFirmware(uri: Uri, isVarsTemplate: Boolean) {
+        viewModelScope.launch {
+            val label = if (isVarsTemplate) "UEFI NVRAM VARS" else "UEFI CODE"
+            _uiState.update { it.copy(isPreparingAsset = true, statusBanner = "Importing and validating $label firmware…") }
+            val result = workspace.importFirmware(uri, isVarsTemplate)
+            _uiState.update {
+                it.copy(
+                    isPreparingAsset = false,
+                    uefiCode = if (!isVarsTemplate && result.error.isBlank()) result else it.uefiCode,
+                    uefiVars = if (isVarsTemplate && result.error.isBlank()) result else it.uefiVars,
+                    statusBanner = if (result.error.isBlank()) "$label validated: ${result.note}" else "$label rejected: ${result.error}"
+                )
+            }
+            runBootPreflightTest()
+        }
+    }
+
+    fun runBootPreflightTest() {
+        if (!NativeBridge.isLoaded) return
+        val snap = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = NativeBridge.nativeEvaluateBootPreflight(
+                vcpus = snap.vmConfig.vcpuCount,
+                memoryMb = snap.vmConfig.memoryMb,
+                diskGb = snap.vmConfig.diskSizeGb,
+                isoPath = snap.isoStatus.filePath.takeIf { snap.isoStatus.state != IsoState.PAUSED }.orEmpty(),
+                diskPath = snap.virtualDisk?.path.orEmpty(),
+                uefiCodePath = snap.uefiCode?.path.orEmpty(),
+                uefiVarsPath = snap.uefiVars?.path.orEmpty(),
+                swtpmSocketPath = snap.swtpmSocketPath,
+                secureBoot = snap.vmConfig.enableSecureBoot,
+                tpm2 = snap.vmConfig.enableTpm2,
+                networking = snap.vmConfig.enableNetworking,
+                displayW = snap.vmConfig.displayWidth,
+                displayH = snap.vmConfig.displayHeight
+            )
+            val parsed = runCatching { NativeJsonParser.parseBootPreflight(raw) }.getOrNull()
+            if (parsed != null) {
+                _uiState.update {
+                    it.copy(
+                        bootPreflight = parsed,
+                        statusBanner = parsed.summary
+                    )
+                }
+            }
+        }
+    }
+
+    fun setLaunchSpecDialog(open: Boolean) = _uiState.update { it.copy(showLaunchSpecDialog = open) }
 
     fun setDownloadDialog(open: Boolean) = _uiState.update {
         it.copy(

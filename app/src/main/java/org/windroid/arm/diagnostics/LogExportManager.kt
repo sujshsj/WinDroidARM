@@ -56,6 +56,7 @@ object LogExportManager {
         isoStatus: IsoStatus,
         nativeLogs: String,
         appLogcat: String,
+        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
         appVersion: String = BuildConfig.VERSION_NAME,
         now: Date = Date()
     ): String {
@@ -114,6 +115,16 @@ object LogExportManager {
             c.blockers.forEach { sb.appendLine("  - $it") }
         }
         sb.appendLine()
+
+        if (preflight != null && preflight.gates.isNotEmpty()) {
+            sb.appendLine("[WINDOWS 11 ARM64 BOOT PRE-FLIGHT]")
+            sb.appendLine("Verdict: ${preflight.overallVerdict} (${preflight.passedCount}/${preflight.totalCount} PASS)")
+            preflight.gates.forEach { g ->
+                sb.appendLine("  [${g.status}] ${g.title}: ${g.evidence}")
+                if (g.remediation.isNotBlank()) sb.appendLine("      Next: ${g.remediation}")
+            }
+            sb.appendLine()
+        }
 
         sb.appendLine("[VIRTUALIZATION BACKENDS]")
         report.backends.forEach { b ->
@@ -177,7 +188,8 @@ object LogExportManager {
         vmStateLabel: String,
         graphicsStatus: String,
         isoStatus: IsoStatus,
-        fallbackLogs: String
+        fallbackLogs: String,
+        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null
     ): LogExportResult = withContext(Dispatchers.IO) {
         try {
             val nativeLogs = if (NativeBridge.isLoaded) NativeBridge.nativeGetRecentLogs(500) else fallbackLogs
@@ -189,7 +201,8 @@ object LogExportManager {
                 graphicsStatus = graphicsStatus,
                 isoStatus = isoStatus,
                 nativeLogs = nativeLogs,
-                appLogcat = logcat
+                appLogcat = logcat,
+                preflight = preflight
             )
             val dir = File(context.filesDir, LOGS_DIR).apply { mkdirs() }
             rotateOldLogs(dir)
@@ -216,9 +229,10 @@ object LogExportManager {
         vmStateLabel: String,
         graphicsStatus: String,
         isoStatus: IsoStatus,
-        fallbackLogs: String
+        fallbackLogs: String,
+        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null
     ): LogExportResult = withContext(Dispatchers.IO) {
-        val cached = buildAndCacheExport(context, report, avfSummary, vmStateLabel, graphicsStatus, isoStatus, fallbackLogs)
+        val cached = buildAndCacheExport(context, report, avfSummary, vmStateLabel, graphicsStatus, isoStatus, fallbackLogs, preflight)
         if (!cached.ok || cached.cachedFile == null) return@withContext cached
         return@withContext try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->

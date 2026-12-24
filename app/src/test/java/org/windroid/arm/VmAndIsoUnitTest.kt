@@ -146,4 +146,25 @@ class VmAndIsoUnitTest {
         assertTrue(reportText.contains("ANDROID LOGCAT"))
         assertTrue(reportText.contains("sample line"))
     }
+
+    @Test
+    fun jsonParserDecodesDiskUefiAndPreflight() {
+        val diskJson = """{"path":"/data/d.img","format":"RAW","fileSizeBytes":34359738368,"virtualSizeBytes":34359738368,"allocatedBytes":40960,"hasProtectiveMbr":true,"hasValidGptHeader":true,"hasValidBackupGpt":true,"hasValidPartitionCrc":true,"hasEfiSystemPartition":true,"note":"OK","partitions":[{},{},{}]}"""
+        val disk = NativeJsonParser.parseVirtualDisk(diskJson)
+        assertEquals("RAW", disk.format)
+        assertTrue(disk.hasEfiSystemPartition)
+        assertEquals(3, disk.partitionCount)
+
+        val fwJson = """{"path":"/fw/AAVMF_CODE.ms.fd","fileSizeBytes":67108864,"hasFirmwareVolumeHeader":true,"headerChecksumValid":true,"fileSystemGuid":"8C8CE578-8A3D-4F1C-9935-896185C32DD3","looksLikeCodeImage":true,"looksLikeVarsImage":false,"sizeWithinExpectedBounds":true,"note":"Valid"}"""
+        val fw = NativeJsonParser.parseUefiFirmware(fwJson)
+        assertTrue(fw.hasFirmwareVolumeHeader)
+        assertTrue(fw.headerChecksumValid)
+
+        val pfJson = """{"readyForRealBootTest":false,"passedCount":4,"totalCount":10,"overallVerdict":"BLOCKED_PLATFORM_OR_ASSETS","summary":"4/10 passed","avfConfigJson":"{}","qemuDiagnosticCommand":"qemu-system-aarch64","gates":[{"id":"host_arch","title":"ARM64 Host","status":"PASS","evidence":"aarch64","remediation":""}]}"""
+        val pf = NativeJsonParser.parseBootPreflight(pfJson)
+        assertFalse(pf.readyForRealBootTest)
+        assertEquals(4, pf.passedCount)
+        assertEquals(10, pf.totalCount)
+        assertEquals("PASS", pf.gates[0].status)
+    }
 }

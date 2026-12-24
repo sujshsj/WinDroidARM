@@ -55,6 +55,7 @@ public:
     CompatibilityDatabase& CompatDb() { return compatDb_; }
 
     HardwareInfo LastHardwareInfo() const;
+    void UpdateHardwareInfo(const HardwareInfo& hw);
     GpuInfo LastGpuInfo() const;
 
 private:

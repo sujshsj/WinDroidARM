@@ -21,6 +21,10 @@ set(CORE_SOURCES
     src/vm_backends.cpp
     src/display_input.cpp
     src/iso_verifier.cpp
+    src/virtual_disk.cpp
+    src/uefi_manager.cpp
+    src/tpm_interface.cpp
+    src/boot_preflight.cpp
     src/jni_bridge.cpp
 )
 
@@ -53,6 +57,8 @@ if(WINDROID_BUILD_TESTS AND NOT ANDROID)
         test_iso_verifier
         test_display_input
         test_vulkan_m0
+        test_virtual_disk
+        test_uefi_tpm_preflight
     )
         add_executable(${TEST_NAME} tests/${TEST_NAME}.cpp)
         target_link_libraries(${TEST_NAME} PRIVATE windroid_core)

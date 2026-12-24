@@ -1,8 +1,12 @@
 #include "windroid/jni_bridge.hpp"
 
+#include "windroid/boot_preflight.hpp"
 #include "windroid/iso_verifier.hpp"
 #include "windroid/json_util.hpp"
 #include "windroid/logger.hpp"
+#include "windroid/tpm_interface.hpp"
+#include "windroid/uefi_manager.hpp"
+#include "windroid/virtual_disk.hpp"
 #include "windroid/vulkan_detector.hpp"
 
 #include <sstream>
@@ -190,6 +194,11 @@ HardwareInfo NativeCoreEngine::LastHardwareInfo() const {
     return lastHw_;
 }
 
+void NativeCoreEngine::UpdateHardwareInfo(const HardwareInfo& hw) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    lastHw_ = hw;
+}
+
 GpuInfo NativeCoreEngine::LastGpuInfo() const {
     std::lock_guard<std::mutex> lock(stateMutex_);
     return lastGpu_;
@@ -290,6 +299,7 @@ Java_org_windroid_arm_nativecore_NativeBridge_nativeScanAndEvaluate(
         static_cast<uint64_t>(availStorageBytes > 0 ? availStorageBytes : 0),
         avfManagePerm == JNI_TRUE,
         avfCustomPerm == JNI_TRUE);
+    engine.UpdateHardwareInfo(hw);
     engine.ProbeVulkan();
     // Re-evaluate using enriched Android hardware info.
     auto avf = engine.Backends().FindBackend(windroid::BackendType::AVF_PKVM)->Probe(hw).availability;
@@ -439,6 +449,95 @@ Java_org_windroid_arm_nativecore_NativeBridge_nativeGetRecentLogs(JNIEnv* env, j
 JNIEXPORT void JNICALL
 Java_org_windroid_arm_nativecore_NativeBridge_nativeClearLogs(JNIEnv*, jobject) {
     Engine().ClearLogs();
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeCreateVirtualDisk(
+    JNIEnv* env, jobject, jstring path, jlong sizeGb, jboolean initGpt) {
+    auto res = windroid::VirtualDiskManager::CreateSparseRawDisk(
+        FromJString(env, path),
+        static_cast<uint64_t>(sizeGb > 0 ? sizeGb : 32),
+        initGpt == JNI_TRUE);
+    if (!res) {
+        return ToJString(env, "{\"error\":" + windroid::json::Quote(res.Error().message) + "}");
+    }
+    return ToJString(env, windroid::VirtualDiskManager::ToJson(res.Value()));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeInspectVirtualDisk(
+    JNIEnv* env, jobject, jstring path) {
+    auto res = windroid::VirtualDiskManager::InspectDisk(FromJString(env, path));
+    if (!res) {
+        return ToJString(env, "{\"error\":" + windroid::json::Quote(res.Error().message) + "}");
+    }
+    return ToJString(env, windroid::VirtualDiskManager::ToJson(res.Value()));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeInspectUefiFirmware(
+    JNIEnv* env, jobject, jstring path, jboolean computeSha256) {
+    auto res = windroid::UefiFirmwareManager::InspectFirmwareFile(
+        FromJString(env, path), computeSha256 == JNI_TRUE);
+    if (!res) {
+        return ToJString(env, "{\"error\":" + windroid::json::Quote(res.Error().message) + "}");
+    }
+    return ToJString(env, windroid::UefiFirmwareManager::ToJson(res.Value()));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativePrepareNvramVars(
+    JNIEnv* env, jobject, jstring templatePath, jstring destPath, jboolean overwrite) {
+    auto err = windroid::UefiFirmwareManager::PrepareNvramVarsCopy(
+        FromJString(env, templatePath), FromJString(env, destPath), overwrite == JNI_TRUE);
+    return ToJString(env, err.Ok() ? "OK" : (std::string(windroid::ToString(err.code)) + ": " + err.message));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeProbeTpm(
+    JNIEnv* env, jobject, jstring swtpmSocketPath) {
+    return ToJString(env, windroid::TpmProbe::ToJson(windroid::TpmProbe::Probe(FromJString(env, swtpmSocketPath))));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeEvaluateBootPreflight(
+    JNIEnv* env,
+    jobject,
+    jint vcpus,
+    jlong memoryMb,
+    jlong diskGb,
+    jstring isoPath,
+    jstring diskPath,
+    jstring uefiCodePath,
+    jstring uefiVarsPath,
+    jstring swtpmSocketPath,
+    jboolean secureBoot,
+    jboolean tpm2,
+    jboolean networking,
+    jint displayW,
+    jint displayH) {
+    auto& engine = Engine();
+    auto hw = engine.LastHardwareInfo();
+    auto gpu = engine.LastGpuInfo();
+    auto backends = engine.Backends().ProbeAll(hw);
+
+    windroid::BootPreflightInput input;
+    input.vmConfig.vcpuCount = static_cast<uint32_t>(vcpus > 0 ? vcpus : 2);
+    input.vmConfig.memoryMb = static_cast<uint64_t>(memoryMb > 0 ? memoryMb : 4096);
+    input.vmConfig.diskSizeGb = static_cast<uint64_t>(diskGb > 0 ? diskGb : 32);
+    input.vmConfig.isoPath = FromJString(env, isoPath);
+    input.vmConfig.diskImagePath = FromJString(env, diskPath);
+    input.vmConfig.enableSecureBoot = (secureBoot == JNI_TRUE);
+    input.vmConfig.enableTpm2 = (tpm2 == JNI_TRUE);
+    input.vmConfig.enableNetworking = (networking == JNI_TRUE);
+    input.vmConfig.displayWidth = static_cast<uint32_t>(displayW > 0 ? displayW : 1280);
+    input.vmConfig.displayHeight = static_cast<uint32_t>(displayH > 0 ? displayH : 720);
+    input.uefiCodePath = FromJString(env, uefiCodePath);
+    input.uefiVarsPath = FromJString(env, uefiVarsPath);
+    input.swtpmSocketPath = FromJString(env, swtpmSocketPath);
+
+    auto report = windroid::BootPreflightChecker::Evaluate(hw, gpu, backends, input);
+    return ToJString(env, windroid::BootPreflightChecker::ToJson(report));
 }
 
 } // extern "C"

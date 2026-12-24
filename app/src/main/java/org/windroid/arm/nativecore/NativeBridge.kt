@@ -75,4 +75,25 @@ object NativeBridge {
     external fun nativeInspectIso(path: String, computeSha256: Boolean): String
     external fun nativeGetRecentLogs(maxEntries: Int): String
     external fun nativeClearLogs()
+
+    external fun nativeCreateVirtualDisk(path: String, sizeGb: Long, initGpt: Boolean): String
+    external fun nativeInspectVirtualDisk(path: String): String
+    external fun nativeInspectUefiFirmware(path: String, computeSha256: Boolean): String
+    external fun nativePrepareNvramVars(templatePath: String, destPath: String, overwrite: Boolean): String
+    external fun nativeProbeTpm(swtpmSocketPath: String): String
+    external fun nativeEvaluateBootPreflight(
+        vcpus: Int,
+        memoryMb: Long,
+        diskGb: Long,
+        isoPath: String,
+        diskPath: String,
+        uefiCodePath: String,
+        uefiVarsPath: String,
+        swtpmSocketPath: String,
+        secureBoot: Boolean,
+        tpm2: Boolean,
+        networking: Boolean,
+        displayW: Int,
+        displayH: Int
+    ): String
 }

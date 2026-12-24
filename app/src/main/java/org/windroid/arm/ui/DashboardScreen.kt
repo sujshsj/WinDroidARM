@@ -39,9 +39,9 @@ private val BadRed = Color(0xFFEF6C6C)
 private val MutedText = Color(0xFF91A3B8)
 
 private fun statusColor(status: String): Color = when (status) {
-    "AVAILABLE", "BACKEND_ACCESSIBLE", "VM_BOOT_TESTED", "WINDOWS_BOOT_TESTED", "GPU_ACCELERATION_TESTED", "VERIFIED_MATCH", "RUNNING" -> GoodGreen
-    "HARDWARE_CAPABLE", "HARDWARE_ONLY_NO_PERMISSION", "DETECTED", "MISSING_PREREQUISITES", "READY_UNVERIFIED" -> WarnAmber
-    "ERROR", "VERIFICATION_MISMATCH" -> BadRed
+    "AVAILABLE", "BACKEND_ACCESSIBLE", "VM_BOOT_TESTED", "WINDOWS_BOOT_TESTED", "GPU_ACCELERATION_TESTED", "VERIFIED_MATCH", "RUNNING", "PASS", "READY_FOR_BOOT_TEST" -> GoodGreen
+    "HARDWARE_CAPABLE", "HARDWARE_ONLY_NO_PERMISSION", "DETECTED", "MISSING_PREREQUISITES", "READY_UNVERIFIED", "WARN", "NOT_CONFIGURED", "NOT_RUN" -> WarnAmber
+    "ERROR", "VERIFICATION_MISMATCH", "FAIL", "BLOCKED", "BLOCKED_PLATFORM_OR_ASSETS" -> BadRed
     else -> MutedText
 }
 
@@ -82,6 +82,13 @@ fun DashboardScreen(
     onShareLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     onClearLogs: () -> Unit,
+    onRunPreflight: () -> Unit,
+    onCreateGptDisk: () -> Unit,
+    onImportUefiCode: () -> Unit,
+    onImportUefiVars: () -> Unit,
+    onOpenLaunchSpec: () -> Unit,
+    onDismissLaunchSpec: () -> Unit,
+    onCopyText: (String, String) -> Unit,
     onDismissDownload: () -> Unit,
     onDismissVerify: () -> Unit,
     onDismissConfig: () -> Unit,
@@ -99,7 +106,7 @@ fun DashboardScreen(
                 title = {
                     Column {
                         Text("WinDroid ARM", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 20.sp)
-                        Text("Native ARM64 Windows 11 Hypervisor Host (0.1.1-m0)", color = MutedText, fontSize = 11.sp)
+                        Text("Native ARM64 Windows 11 Hypervisor Host (0.2.0-m1)", color = MutedText, fontSize = 11.sp)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0E1520)),
@@ -394,7 +401,88 @@ fun DashboardScreen(
                     }
                 }
             }
+
+            // 10. Windows 11 ARM64 Boot Pre-Flight & Asset Verification
+            item {
+                val pf = state.bootPreflight
+                SectionCard("9. Windows 11 Boot Pre-Flight & Test") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Verdict (${pf.passedCount}/${pf.totalCount.coerceAtLeast(10)})", color = MutedText, fontSize = 12.sp)
+                        StatusChip(pf.overallVerdict)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(pf.summary, color = Color(0xFFD8E6F3), fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ActionBtn("Run Boot Pre-Flight Test", Icons.Default.PlayArrow, enabled = state.nativeLoaded && !state.isPreparingAsset, onClick = onRunPreflight)
+                        ActionBtn("Create GPT Disk", Icons.Default.Storage, enabled = state.nativeLoaded && !state.isPreparingAsset, onClick = onCreateGptDisk)
+                        ActionBtn("Import UEFI Code", Icons.Default.Memory, enabled = !state.isPreparingAsset, onClick = onImportUefiCode)
+                        ActionBtn("Import NVRAM Vars", Icons.Default.Security, enabled = !state.isPreparingAsset, onClick = onImportUefiVars)
+                        ActionBtn("View Launch Spec", Icons.Default.Code, enabled = pf.avfConfigJson.isNotBlank(), onClick = onOpenLaunchSpec)
+                    }
+                    if (state.isPreparingAsset) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                    }
+                    state.virtualDisk?.let { d ->
+                        if (d.error.isBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            InfoRow(
+                                "Virtual Disk",
+                                "${d.format} ${formatBytes(d.virtualSizeBytes)} (${formatBytes(d.allocatedBytes)} used, GPT=${d.hasValidGptHeader}, ESP=${d.hasEfiSystemPartition})"
+                            )
+                        }
+                    }
+                    state.uefiCode?.let { fw ->
+                        if (fw.error.isBlank()) {
+                            InfoRow("UEFI CODE", "_FVH=${fw.hasFirmwareVolumeHeader}, CRC=${fw.headerChecksumValid} (${formatBytes(fw.fileSizeBytes)})")
+                        }
+                    }
+                    state.uefiVars?.let { v ->
+                        if (v.error.isBlank()) {
+                            InfoRow("UEFI VARS", "_FVH=${v.hasFirmwareVolumeHeader}, CRC=${v.headerChecksumValid} (${formatBytes(v.fileSizeBytes)})")
+                        }
+                    }
+                    if (pf.gates.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = CardBorder)
+                        Spacer(Modifier.height(6.dp))
+                        pf.gates.forEach { g ->
+                            Column(modifier = Modifier.padding(vertical = 3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(g.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    StatusChip(g.status)
+                                }
+                                Text(g.evidence, color = MutedText, fontSize = 10.sp)
+                                if (g.remediation.isNotBlank() && g.status != "PASS") {
+                                    Text("Next: ${g.remediation}", color = WarnAmber.copy(alpha = 0.9f), fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (state.showLaunchSpecDialog) {
+        LaunchSpecDialog(
+            avfConfigJson = state.bootPreflight.avfConfigJson,
+            qemuCommand = state.bootPreflight.qemuDiagnosticCommand,
+            onCopy = onCopyText,
+            onDismiss = onDismissLaunchSpec
+        )
     }
 
     if (state.showOfficialBrowser) {
@@ -737,6 +825,61 @@ private fun CompatProfilesDialog(
                         Text(p.notes, color = WarnAmber.copy(alpha = 0.85f), fontSize = 10.sp)
                     }
                     HorizontalDivider(color = CardBorder)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun LaunchSpecDialog(
+    avfConfigJson: String,
+    qemuCommand: String,
+    onCopy: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBg,
+        title = { Text("VM Launch Specs (Diagnostic)", color = Color.White, fontSize = 16.sp) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Generated strictly from your verified config. Use on a supported ARM64 Linux/AVF host with legitimate UEFI Secure Boot firmware and swtpm TPM 2.0.",
+                    color = MutedText,
+                    fontSize = 11.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("AVF vm_config.json", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onCopy("AVF Config", avfConfigJson) }) { Text("Copy JSON", fontSize = 11.sp) }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF070B11), RoundedCornerShape(6.dp))
+                        .padding(8.dp)
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    Text(avfConfigJson, color = Color(0xFFB7C9DF), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("QEMU ARM64 UEFI + TPM 2.0", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onCopy("QEMU Command", qemuCommand) }) { Text("Copy Cmd", fontSize = 11.sp) }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF070B11), RoundedCornerShape(6.dp))
+                        .padding(8.dp)
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    Text(qemuCommand, color = Color(0xFFB7C9DF), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                 }
             }
         },

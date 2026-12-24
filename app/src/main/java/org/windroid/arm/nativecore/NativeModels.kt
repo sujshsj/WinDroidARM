@@ -250,4 +250,118 @@ object NativeJsonParser {
             )
         }
     }
+
+    fun parseVirtualDisk(jsonStr: String): VirtualDiskSnapshot {
+        val o = JSONObject(jsonStr)
+        if (o.has("error")) {
+            return VirtualDiskSnapshot(error = o.optString("error"))
+        }
+        return VirtualDiskSnapshot(
+            path = o.optString("path"),
+            format = o.optString("format", "UNKNOWN"),
+            fileSizeBytes = o.optLong("fileSizeBytes"),
+            virtualSizeBytes = o.optLong("virtualSizeBytes"),
+            allocatedBytes = o.optLong("allocatedBytes"),
+            hasProtectiveMbr = o.optBoolean("hasProtectiveMbr"),
+            hasValidGptHeader = o.optBoolean("hasValidGptHeader"),
+            hasValidBackupGpt = o.optBoolean("hasValidBackupGpt"),
+            hasValidPartitionCrc = o.optBoolean("hasValidPartitionCrc"),
+            hasEfiSystemPartition = o.optBoolean("hasEfiSystemPartition"),
+            partitionCount = o.optJSONArray("partitions")?.length() ?: 0,
+            note = o.optString("note")
+        )
+    }
+
+    fun parseUefiFirmware(jsonStr: String): UefiFirmwareSnapshot {
+        val o = JSONObject(jsonStr)
+        if (o.has("error")) {
+            return UefiFirmwareSnapshot(error = o.optString("error"))
+        }
+        return UefiFirmwareSnapshot(
+            path = o.optString("path"),
+            fileSizeBytes = o.optLong("fileSizeBytes"),
+            hasFirmwareVolumeHeader = o.optBoolean("hasFirmwareVolumeHeader"),
+            headerChecksumValid = o.optBoolean("headerChecksumValid"),
+            fileSystemGuid = o.optString("fileSystemGuid"),
+            looksLikeCodeImage = o.optBoolean("looksLikeCodeImage"),
+            looksLikeVarsImage = o.optBoolean("looksLikeVarsImage"),
+            sizeWithinExpectedBounds = o.optBoolean("sizeWithinExpectedBounds"),
+            sha256Hex = o.optString("sha256Hex"),
+            note = o.optString("note")
+        )
+    }
+
+    fun parseBootPreflight(jsonStr: String): BootPreflightReportSnapshot {
+        val o = JSONObject(jsonStr)
+        val arr = o.optJSONArray("gates") ?: JSONArray()
+        val gates = List(arr.length()) { i ->
+            val g = arr.getJSONObject(i)
+            PreflightGateSnapshot(
+                id = g.optString("id"),
+                title = g.optString("title"),
+                status = g.optString("status", "NOT_CONFIGURED"),
+                evidence = g.optString("evidence"),
+                remediation = g.optString("remediation")
+            )
+        }
+        return BootPreflightReportSnapshot(
+            readyForRealBootTest = o.optBoolean("readyForRealBootTest"),
+            passedCount = o.optInt("passedCount"),
+            totalCount = o.optInt("totalCount"),
+            overallVerdict = o.optString("overallVerdict", "BLOCKED_PLATFORM_OR_ASSETS"),
+            summary = o.optString("summary"),
+            gates = gates,
+            avfConfigJson = o.optString("avfConfigJson"),
+            qemuDiagnosticCommand = o.optString("qemuDiagnosticCommand")
+        )
+    }
 }
+
+data class VirtualDiskSnapshot(
+    val path: String = "",
+    val format: String = "UNKNOWN",
+    val fileSizeBytes: Long = 0L,
+    val virtualSizeBytes: Long = 0L,
+    val allocatedBytes: Long = 0L,
+    val hasProtectiveMbr: Boolean = false,
+    val hasValidGptHeader: Boolean = false,
+    val hasValidBackupGpt: Boolean = false,
+    val hasValidPartitionCrc: Boolean = false,
+    val hasEfiSystemPartition: Boolean = false,
+    val partitionCount: Int = 0,
+    val note: String = "",
+    val error: String = ""
+)
+
+data class UefiFirmwareSnapshot(
+    val path: String = "",
+    val fileSizeBytes: Long = 0L,
+    val hasFirmwareVolumeHeader: Boolean = false,
+    val headerChecksumValid: Boolean = false,
+    val fileSystemGuid: String = "",
+    val looksLikeCodeImage: Boolean = false,
+    val looksLikeVarsImage: Boolean = false,
+    val sizeWithinExpectedBounds: Boolean = false,
+    val sha256Hex: String = "",
+    val note: String = "",
+    val error: String = ""
+)
+
+data class PreflightGateSnapshot(
+    val id: String,
+    val title: String,
+    val status: String,
+    val evidence: String,
+    val remediation: String
+)
+
+data class BootPreflightReportSnapshot(
+    val readyForRealBootTest: Boolean = false,
+    val passedCount: Int = 0,
+    val totalCount: Int = 0,
+    val overallVerdict: String = "NOT_RUN",
+    val summary: String = "Tap 'Run Boot Pre-Flight Test' to verify all 10 Windows 11 ARM64 boot gates.",
+    val gates: List<PreflightGateSnapshot> = emptyList(),
+    val avfConfigJson: String = "",
+    val qemuDiagnosticCommand: String = ""
+)

@@ -38,6 +38,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val uefiCodePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            viewModel.importUefiFirmware(uri, isVarsTemplate = false)
+        }
+    }
+
+    private val uefiVarsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            viewModel.importUefiFirmware(uri, isVarsTemplate = true)
+        }
+    }
+
     private val notificationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Download still runs even if user declines notifications. */ }
@@ -103,6 +115,13 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onClearLogs = viewModel::clearLogs,
+                    onRunPreflight = viewModel::runBootPreflightTest,
+                    onCreateGptDisk = viewModel::createSparseGptDisk,
+                    onImportUefiCode = { uefiCodePicker.launch(arrayOf("*/*")) },
+                    onImportUefiVars = { uefiVarsPicker.launch(arrayOf("*/*")) },
+                    onOpenLaunchSpec = { viewModel.setLaunchSpecDialog(true) },
+                    onDismissLaunchSpec = { viewModel.setLaunchSpecDialog(false) },
+                    onCopyText = { label, text -> copyTextToClipboard(label, text) },
                     onDismissDownload = { viewModel.setDownloadDialog(false) },
                     onDismissVerify = { viewModel.setVerifyDialog(false) },
                     onDismissConfig = { viewModel.setConfigDialog(false) },
