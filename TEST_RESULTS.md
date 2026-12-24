@@ -53,17 +53,17 @@ Includes `PersistedIsoVerification` file matching + strict 64-hex SHA-256 valida
 
 ## Physical Android Device Tests (Xiaomi `25057RN09I` — `SM6375`, Android 16 / API 36)
 
-Verified across user-exported diagnostic reports on **`v0.2.0-m1`** (`2026-12-24T06:55:59Z`) and **`v0.3.0-m2`** (`2026-12-24T07:07:05Z`, kernel `6.1.157-android14-11-g78a0a76cd7b7-ab15497637`):
+Verified across user-exported diagnostic reports on `v0.2.0-m1`, `v0.3.0-m2`, and **`v0.4.0-m3`** (`2026-12-24T07:29:49Z`, kernel `6.1.157-android14-11-g78a0a76cd7b7-ab15497637`, PID `11885`):
 
-- APK install & launch (`arm64-v8a`, `libwindroid_jni.so` JNI load): **PASS** (`v0.3.0-m2`, PID `26078`, zero crashes/ANRs)
-- On-device hardware scanner (`arch=arm64-v8a`, `soc=SM6375 (Qualcomm)`, `cores=8`, `RAM=7.3 GiB usable` / `7,812,030,464` B, `Storage avail=50 GiB` / `54,171,996,160` B): **PASS** *(Qualcomm vendor & decimal GiB RAM fixes verified on real device in `v0.3.0-m2`)*
-- On-device dynamic Vulkan loader & GPU detection (`Adreno (TM) 619`, inst `1.4.0`, dev `1.3.128`, `maxImage2D=16384`, `ExtCount=93`, `graphicsQueue=true`, `swapchain=true`, `androidSurface=true`, `AHB=true`, `/vendor/lib64/hw/vulkan.adreno.so` driver **`0762.40`**, shader compiler `E031.45.02.26`, build date `07/16/25`): **PASS**
-- **LEVEL 2 — On-device Vulkan `ANativeWindow` swapchain rendering (M0 surface)**: **PASS** (`v0.2.0-m1`: `FramesPresented=47`, **`Dropped=0`**, `AvgMs=32.319`, `P95Ms=33.9623`, **`MeasuredFps=30.9416`**, 3 clean attach/detach cycles)
+- APK install & launch (`arm64-v8a`, `libwindroid_jni.so` JNI load): **PASS** (`v0.4.0-m3`, zero crashes/ANRs)
+- On-device hardware scanner (`SM6375 (Qualcomm)`, `8 cores`, `7.3 GiB usable` RAM, `50 GiB free` storage): **PASS**
+- On-device dynamic Vulkan loader & GPU detection (`Adreno (TM) 619`, inst `1.4.0`, dev `1.3.128`, `maxImage2D=16384`, `ExtCount=93`, driver **`0762.40`**, shader compiler `E031.45.02.26`, build date `07/16/25`): **PASS**
+- **LEVEL 2 — On-device Vulkan `ANativeWindow` swapchain rendering (M0 surface)**: **PASS** (`v0.2.0-m1`: `FramesPresented=47`, **`Dropped=0`**, `AvgMs=32.319`, `P95Ms=33.9623`, **`MeasuredFps=30.9416`**; `v0.4.0-m3`: clean `IDLE -> INITIALIZING -> ACTIVE -> STOPPING -> STOPPED`, `Vulkan surface detached cleanly.`)
 - **Official Microsoft Windows 11 ARM64 ISO auto-download**: **PASS** (`Windows11_Client_arm64_en-us_26300_9457.iso`, `CCCOMA_A64FRE_EN-US_DV9`, `8,528,523,264` bytes / `8133 MiB`)
-- **Read-only `IsoBootAnalyzer` on real Windows 11 `26300.9457` ISO (`v0.3.0-m2` Gate 6)**: **PASS** — `El Torito UEFI + PE32+ ARM64 BOOTAA64.EFI (signed)` (verified zero modification, zero bypass)
-- On-device AVF/hypervisor permission & feature probe (`v0.3.0-m2`): **PASS** — `/dev/{kvm,gunyah,gzvm}` absent (`errno=2`), `vmSupported=false`, `AVF APEX=true`, **`android.software.virtualization_framework` `feature=false`**, `managePerm=false`, `customPerm=false`
-- Boot Pre-Flight evaluation (`v0.3.0-m2`): `BLOCKED_PLATFORM_OR_ASSETS (4/10 PASS)` — ARM64, Storage, Vulkan M0, ISO (Read-Only Check) passed; RAM warned (`7.3 GiB usable`); Disk/UEFI/VARS not configured; Hypervisor (No QEMU) & TPM 2.0 `BLOCKED`
-- **Android 16 non-root PID logcat capture (`v0.3.0-m2`)**: **PASS** (zero timeout, full PID `26078` threadtime logcat captured including `AdrenoVK-0` driver metadata)
-- ISO full SHA-256 verification completion: `VERIFYING` in progress during export *(wait for completion on 8.53 GB file to record final SHA-256)*
-- VM launch / Windows 11 installer boot / Windows 11 desktop boot: **BLOCKED / NOT TESTED** (platform lacks AVF feature, permissions, `/dev/{kvm,gunyah,gzvm}`, and TPM 2.0)
-- Guest display, keyboard, mouse, touch, audio, networking: **NOT TESTED**
+- **Read-only `IsoBootAnalyzer` full report (`v0.4.0-m3`)**: **PASS** — `ElTorito=true CatalogValid=true Uefi0xEF=true UdfAVDP=true`, `BOOTAA64.EFI=true PE32+=true Machine=0xaa64 Subsystem=10 Signed=true (9632 bytes)`, `GenuineArm64UefiIso=true CanRunWithoutHypervisor=false`
+- **Sparse 32 GiB GPT Disk creation & deep `ValidateGptDisk()` (`v0.4.0-m3`)**: **PASS** — `AllChecksPassed=true Partitions=3 GUID=57494E27-4131-4063-A34D-631041A66311`, `MBR=true PrimaryHdr=true BackupHdr=true MirrorSym=true PrimaryCRC=true BackupCRC=true ArraysMatch=true NonOverlap=true ESP=true MSR=true BasicData=true`, `0 MiB allocated`
+- **Boot Pre-Flight evaluation (`v0.4.0-m3`)**: **`5/10 PASS`** (`BLOCKED_PLATFORM_OR_ASSETS`) — ARM64, Storage, Vulkan M0, ISO (Read-Only), Virtual Disk (GPT) all **PASS**; RAM warned; UEFI CODE/VARS not configured; Hypervisor (No QEMU) & TPM 2.0 **BLOCKED**
+- **Android 16 non-root PID logcat + predictive back fix (`v0.4.0-m3`)**: **PASS** (zero timeout, `OnBackInvokedCallback` warning completely gone; non-fatal `qdgralloc` format `0x3b` probe logged during Adreno Vulkan init)
+- Persisted ISO SHA-256 verification on `v0.4.0-m3`: **PENDING** (tap **Verify ISO** in `v0.4.0-m3` to compute & persist hash)
+- On-device AVF/hypervisor probe: `/dev/{kvm,gunyah,gzvm}` absent (`errno=2`), `vmSupported=false`, `AVF APEX=true`, **`feature=false`**, `managePerm=false`, `customPerm=false`
+- VM launch / Windows 11 installer boot / Windows 11 desktop boot: **INTENTIONALLY HALTED / BLOCKED** on stock Xiaomi `SM6375`

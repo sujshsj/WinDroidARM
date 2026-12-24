@@ -39,6 +39,6 @@ The initial baseline commit `46633f9` referenced in the mission prompt was not p
 8. **Expanded automated tests**: CTest jumped `194 -> 323` checks (9/9 suites), JUnit jumped `7 -> 8` tests.
 
 ## Next Tasks
-1. Install `v0.4.0-m3` on Xiaomi `25057RN09I` to verify: persisted ISO SHA-256 progress/save across restart, **Create GPT Disk** + **Validate GPT Disk** PASS, **UEFI/TPM Licenses** dialog, and clean Android 16 logcat with predictive-back warning gone.
+1. *(On Xiaomi `25057RN09I`)*: Tap **Verify ISO** in `v0.4.0-m3` and let `%` reach 100% to persist the SHA-256 hash across app restarts *(deep GPT validation `AllChecksPassed=true`, `5/10 PASS` pre-flight, `9632 B` Authenticode check, clean M0 detach, and Android 16 predictive-back fix already **PASSED** on `v0.4.0-m3`!)*.
 2. Run `v0.4.0-m3` on additional ARM64 Android 14–16 devices (e.g., Pixel 8/9 Tensor with `feature=true`, Snapdragon 8 Gen 2/3/Elite, Dimensity 9300/9400, Exynos 2400).
 3. Track upstream AVF / `crosvm` support for legitimate ARM64 UEFI Secure Boot + `libtpms`/vTPM guest profiles.
