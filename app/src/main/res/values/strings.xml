@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">WinDroid ARM</string>
+    <string name="vm_channel_name">WinDroid VM Session</string>
+    <string name="vm_channel_desc">Status notification shown while a virtual machine session is active.</string>
+</resources>

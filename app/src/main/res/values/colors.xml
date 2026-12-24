@@ -1,0 +1,6 @@
+<resources>
+    <color name="bg_primary">#0B1018</color>
+    <color name="surface_card">#131B26</color>
+    <color name="accent_cyan">#22B8CF</color>
+    <color name="ic_launcher_bg">#0F1B2B</color>
+</resources>

@@ -1,0 +1,253 @@
+package org.windroid.arm.nativecore
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class HardwareSnapshot(
+    val manufacturer: String = "",
+    val model: String = "",
+    val socName: String = "",
+    val chipsetVendor: String = "",
+    val cpuArchitecture: String = "",
+    val isArm64: Boolean = false,
+    val cpuCoreCount: Int = 0,
+    val hasVirtExtensions: Boolean = false,
+    val androidVersion: String = "",
+    val apiLevel: Int = 0,
+    val kernelVersion: String = "",
+    val totalRamBytes: Long = 0,
+    val availableRamBytes: Long = 0,
+    val totalStorageBytes: Long = 0,
+    val availableStorageBytes: Long = 0,
+    val hasDevKvm: Boolean = false,
+    val devKvmErrno: Int = 0,
+    val hasDevGunyah: Boolean = false,
+    val devGunyahErrno: Int = 0,
+    val hasDevGzvm: Boolean = false,
+    val devGzvmErrno: Int = 0,
+    val hypervisorProperty: String = "",
+    val hypervisorVmSupported: Boolean = false,
+    val avfApexPresent: Boolean = false,
+    val avfManagePermission: Boolean = false,
+    val avfCustomVmPermission: Boolean = false,
+    val limitations: List<String> = emptyList()
+)
+
+data class GpuSnapshot(
+    val vulkanLibraryLoaded: Boolean = false,
+    val vulkanSupported: Boolean = false,
+    val instanceApiVersion: String = "0.0.0",
+    val deviceApiVersion: String = "0.0.0",
+    val deviceName: String = "Unknown",
+    val vendorName: String = "Unknown",
+    val deviceType: String = "UNKNOWN",
+    val maxImageDimension2D: Int = 0,
+    val hasGraphicsQueue: Boolean = false,
+    val hasSwapchainExtension: Boolean = false,
+    val hasAndroidSurfaceExtension: Boolean = false,
+    val hasAhbExternalMemory: Boolean = false,
+    val extensionCount: Int = 0,
+    val errorDetail: String = ""
+)
+
+data class BackendSnapshot(
+    val type: String = "NONE",
+    val name: String = "",
+    val availability: String = "NOT_AVAILABLE",
+    val capabilityStatus: String = "UNKNOWN",
+    val supportsUefi: Boolean = false,
+    val supportsSecureBoot: Boolean = false,
+    val supportsTpm2: Boolean = false,
+    val supportsGuest3d: Boolean = false,
+    val reason: String = "",
+    val missingPrerequisites: List<String> = emptyList()
+)
+
+data class CompatibilitySnapshot(
+    val hostHardwareStatus: String = "UNKNOWN",
+    val hostGraphicsStatus: String = "UNKNOWN",
+    val virtualizationStatus: String = "UNKNOWN",
+    val windowsBootStatus: String = "UNKNOWN",
+    val guestGpuAccelStatus: String = "UNKNOWN",
+    val recommendedBackend: String = "NONE",
+    val matchedProfileId: String = "",
+    val matchedFamily: String = "",
+    val summary: String = "",
+    val meetsMinimumArm64: Boolean = false,
+    val meetsMinimumRam: Boolean = false,
+    val meetsMinimumStorage: Boolean = false,
+    val meetsHostVulkan: Boolean = false,
+    val blockers: List<String> = emptyList(),
+    val recommendations: List<String> = emptyList(),
+    val evidence: List<String> = emptyList()
+)
+
+data class PerformanceMetrics(
+    val framesPresented: Long = 0,
+    val framesDropped: Long = 0,
+    val avgFrameTimeMs: Double = 0.0,
+    val p95FrameTimeMs: Double = 0.0,
+    val measuredFps: Double = 0.0,
+    val targetFpsCap: Int = 60,
+    val thermalState: String = "NORMAL",
+    val recommendedVcpuCount: Int = 2
+)
+
+data class CompatProfileEntry(
+    val id: String,
+    val family: String,
+    val socPattern: String,
+    val gpuFamily: String,
+    val expectedHypervisor: String,
+    val documentedStatus: String,
+    val evidence: String,
+    val notes: String
+)
+
+data class FullDeviceReport(
+    val hardware: HardwareSnapshot = HardwareSnapshot(),
+    val gpu: GpuSnapshot = GpuSnapshot(),
+    val compatibility: CompatibilitySnapshot = CompatibilitySnapshot(),
+    val backends: List<BackendSnapshot> = emptyList(),
+    val performance: PerformanceMetrics = PerformanceMetrics()
+)
+
+data class VmConfiguration(
+    val vcpuCount: Int = 2,
+    val memoryMb: Long = 4096L,
+    val diskSizeGb: Long = 32L,
+    val isoPath: String = "",
+    val enableSecureBoot: Boolean = true,
+    val enableTpm2: Boolean = true,
+    val enableNetworking: Boolean = true,
+    val displayWidth: Int = 1280,
+    val displayHeight: Int = 720
+)
+
+object NativeJsonParser {
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return List(length()) { i -> optString(i) }
+    }
+
+    fun parseFullReport(jsonStr: String): FullDeviceReport {
+        val root = JSONObject(jsonStr)
+        val hw = root.optJSONObject("hardware") ?: JSONObject()
+        val gpu = root.optJSONObject("gpu") ?: JSONObject()
+        val compat = root.optJSONObject("compatibility") ?: JSONObject()
+        val perf = root.optJSONObject("performance") ?: JSONObject()
+        val backendsArr = root.optJSONArray("backends") ?: JSONArray()
+
+        val hardware = HardwareSnapshot(
+            manufacturer = hw.optString("manufacturer"),
+            model = hw.optString("model"),
+            socName = hw.optString("socName"),
+            chipsetVendor = hw.optString("chipsetVendor"),
+            cpuArchitecture = hw.optString("cpuArchitecture"),
+            isArm64 = hw.optBoolean("isArm64"),
+            cpuCoreCount = hw.optInt("cpuCoreCount"),
+            hasVirtExtensions = hw.optBoolean("hasVirtExtensions"),
+            androidVersion = hw.optString("androidVersion"),
+            apiLevel = hw.optInt("apiLevel"),
+            kernelVersion = hw.optString("kernelVersion"),
+            totalRamBytes = hw.optLong("totalRamBytes"),
+            availableRamBytes = hw.optLong("availableRamBytes"),
+            totalStorageBytes = hw.optLong("totalStorageBytes"),
+            availableStorageBytes = hw.optLong("availableStorageBytes"),
+            hasDevKvm = hw.optBoolean("hasDevKvm"),
+            devKvmErrno = hw.optInt("devKvmErrno"),
+            hasDevGunyah = hw.optBoolean("hasDevGunyah"),
+            devGunyahErrno = hw.optInt("devGunyahErrno"),
+            hasDevGzvm = hw.optBoolean("hasDevGzvm"),
+            devGzvmErrno = hw.optInt("devGzvmErrno"),
+            hypervisorProperty = hw.optString("hypervisorProperty"),
+            hypervisorVmSupported = hw.optBoolean("hypervisorVmSupported"),
+            avfApexPresent = hw.optBoolean("avfApexPresent"),
+            avfManagePermission = hw.optBoolean("avfManagePermission"),
+            avfCustomVmPermission = hw.optBoolean("avfCustomVmPermission"),
+            limitations = hw.optJSONArray("limitations").toStringList()
+        )
+
+        val gpuSnap = GpuSnapshot(
+            vulkanLibraryLoaded = gpu.optBoolean("vulkanLibraryLoaded"),
+            vulkanSupported = gpu.optBoolean("vulkanSupported"),
+            instanceApiVersion = gpu.optString("instanceApiVersion", "0.0.0"),
+            deviceApiVersion = gpu.optString("deviceApiVersion", "0.0.0"),
+            deviceName = gpu.optString("deviceName", "Unavailable"),
+            vendorName = gpu.optString("vendorName", "Unknown"),
+            deviceType = gpu.optString("deviceType", "UNKNOWN"),
+            maxImageDimension2D = gpu.optInt("maxImageDimension2D"),
+            hasGraphicsQueue = gpu.optBoolean("hasGraphicsQueue"),
+            hasSwapchainExtension = gpu.optBoolean("hasSwapchainExtension"),
+            hasAndroidSurfaceExtension = gpu.optBoolean("hasAndroidSurfaceExtension"),
+            hasAhbExternalMemory = gpu.optBoolean("hasAhbExternalMemory"),
+            extensionCount = gpu.optInt("extensionCount"),
+            errorDetail = gpu.optString("errorDetail")
+        )
+
+        val compatSnap = CompatibilitySnapshot(
+            hostHardwareStatus = compat.optString("hostHardwareStatus", "UNKNOWN"),
+            hostGraphicsStatus = compat.optString("hostGraphicsStatus", "UNKNOWN"),
+            virtualizationStatus = compat.optString("virtualizationStatus", "UNKNOWN"),
+            windowsBootStatus = compat.optString("windowsBootStatus", "UNKNOWN"),
+            guestGpuAccelStatus = compat.optString("guestGpuAccelStatus", "UNKNOWN"),
+            recommendedBackend = compat.optString("recommendedBackend", "NONE"),
+            matchedProfileId = compat.optString("matchedProfileId"),
+            matchedFamily = compat.optString("matchedFamily"),
+            summary = compat.optString("summary"),
+            meetsMinimumArm64 = compat.optBoolean("meetsMinimumArm64"),
+            meetsMinimumRam = compat.optBoolean("meetsMinimumRam"),
+            meetsMinimumStorage = compat.optBoolean("meetsMinimumStorage"),
+            meetsHostVulkan = compat.optBoolean("meetsHostVulkan"),
+            blockers = compat.optJSONArray("blockers").toStringList(),
+            recommendations = compat.optJSONArray("recommendations").toStringList(),
+            evidence = compat.optJSONArray("evidence").toStringList()
+        )
+
+        val backends = List(backendsArr.length()) { i ->
+            val obj = backendsArr.getJSONObject(i)
+            BackendSnapshot(
+                type = obj.optString("type"),
+                name = obj.optString("name"),
+                availability = obj.optString("availability"),
+                capabilityStatus = obj.optString("capabilityStatus"),
+                supportsUefi = obj.optBoolean("supportsUefi"),
+                supportsSecureBoot = obj.optBoolean("supportsSecureBoot"),
+                supportsTpm2 = obj.optBoolean("supportsTpm2"),
+                supportsGuest3d = obj.optBoolean("supportsGuest3d"),
+                reason = obj.optString("reason"),
+                missingPrerequisites = obj.optJSONArray("missingPrerequisites").toStringList()
+            )
+        }
+
+        val perfSnap = PerformanceMetrics(
+            framesPresented = perf.optLong("framesPresented"),
+            framesDropped = perf.optLong("framesDropped"),
+            avgFrameTimeMs = perf.optDouble("avgFrameTimeMs", 0.0),
+            p95FrameTimeMs = perf.optDouble("p95FrameTimeMs", 0.0),
+            measuredFps = perf.optDouble("measuredFps", 0.0),
+            targetFpsCap = perf.optInt("targetFpsCap", 60),
+            thermalState = perf.optString("thermalState", "NORMAL"),
+            recommendedVcpuCount = perf.optInt("recommendedVcpuCount", 2)
+        )
+
+        return FullDeviceReport(hardware, gpuSnap, compatSnap, backends, perfSnap)
+    }
+
+    fun parseCompatProfiles(jsonStr: String): List<CompatProfileEntry> {
+        val arr = JSONArray(jsonStr)
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            CompatProfileEntry(
+                id = o.optString("id"),
+                family = o.optString("family"),
+                socPattern = o.optString("socPattern"),
+                gpuFamily = o.optString("gpuFamily"),
+                expectedHypervisor = o.optString("expectedHypervisor"),
+                documentedStatus = o.optString("documentedStatus"),
+                evidence = o.optString("evidence"),
+                notes = o.optString("notes")
+            )
+        }
+    }
+}
