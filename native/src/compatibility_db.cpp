@@ -46,6 +46,18 @@ CompatibilityDatabase::CompatibilityDatabase()
             "Runtime check determines actual AVF exposure; Windows 11 ARM64 boot is untested in this build."
         },
         {
+            "qualcomm-snapdragon-695-sm6375",
+            "Qualcomm Snapdragon 695 / 6s Gen 3",
+            "sm6375",
+            "Adreno (TM) 619",
+            "Qualcomm Gunyah / AVF (OEM dependent)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Real device user log (Dec 2026): aarch64, SM6375, 8 cores, Adreno (TM) 619, Vulkan API 1.3.128 detected.",
+            "Export full diagnostic log to inspect RAM, storage, /dev/gunyah errno, and AVF permissions before assuming VM eligibility."
+        },
+        {
             "qualcomm-snapdragon-generic",
             "Qualcomm Snapdragon",
             "snapdragon",

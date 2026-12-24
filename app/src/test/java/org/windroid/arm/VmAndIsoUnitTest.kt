@@ -114,4 +114,36 @@ class VmAndIsoUnitTest {
         assertTrue(OfficialMicrosoftDownloadPolicy.shouldWarnMeteredConnection(true, 0L))
         assertFalse(OfficialMicrosoftDownloadPolicy.shouldWarnMeteredConnection(false, 6_000_000_000L))
     }
+
+    @Test
+    fun logExportManagerRedactsUrlsAndFormatsReport() {
+        val redacted = org.windroid.arm.diagnostics.LogExportManager.redactSensitiveUrls(
+            "Downloading https://software.download.prss.microsoft.com/Win11_Arm64.iso?t=secret123&P1=999 now"
+        )
+        assertFalse(redacted.contains("secret123"))
+        assertFalse(redacted.contains("P1=999"))
+        assertTrue(redacted.contains("?[REDACTED]"))
+
+        val name = org.windroid.arm.diagnostics.LogExportManager.suggestedFileName()
+        assertTrue(name.startsWith("windroid-arm-logcat-"))
+        assertTrue(name.endsWith(".txt"))
+
+        val reportText = org.windroid.arm.diagnostics.LogExportManager.formatDiagnosticReport(
+            report = org.windroid.arm.nativecore.FullDeviceReport(
+                hardware = org.windroid.arm.nativecore.HardwareSnapshot(socName = "SM6375", cpuArchitecture = "aarch64", cpuCoreCount = 8),
+                gpu = org.windroid.arm.nativecore.GpuSnapshot(deviceName = "Adreno (TM) 619", deviceApiVersion = "1.3.128")
+            ),
+            avfSummary = "AVF not exposed",
+            vmStateLabel = "UNAVAILABLE",
+            graphicsStatus = "Detached",
+            isoStatus = org.windroid.arm.iso.IsoStatus(),
+            nativeLogs = "[1][I][Scanner] Scanned host arch=aarch64 soc=SM6375 cores=8",
+            appLogcat = "D/WinDroid: sample line"
+        )
+        assertTrue(reportText.contains("SM6375"))
+        assertTrue(reportText.contains("Adreno (TM) 619"))
+        assertTrue(reportText.contains("1.3.128"))
+        assertTrue(reportText.contains("ANDROID LOGCAT"))
+        assertTrue(reportText.contains("sample line"))
+    }
 }

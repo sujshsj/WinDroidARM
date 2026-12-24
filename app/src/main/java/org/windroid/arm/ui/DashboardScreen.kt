@@ -78,6 +78,9 @@ fun DashboardScreen(
     onToggleSurface: (Boolean) -> Unit,
     onGraphicsStatus: (String) -> Unit,
     onRefreshLogs: () -> Unit,
+    onExportLogs: () -> Unit,
+    onShareLogs: () -> Unit,
+    onCopyLogs: () -> Unit,
     onClearLogs: () -> Unit,
     onDismissDownload: () -> Unit,
     onDismissVerify: () -> Unit,
@@ -96,7 +99,7 @@ fun DashboardScreen(
                 title = {
                     Column {
                         Text("WinDroid ARM", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 20.sp)
-                        Text("Native ARM64 Windows 11 Hypervisor Host (0.1.0-m0)", color = MutedText, fontSize = 11.sp)
+                        Text("Native ARM64 Windows 11 Hypervisor Host (0.1.1-m0)", color = MutedText, fontSize = 11.sp)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0E1520)),
@@ -351,21 +354,36 @@ fun DashboardScreen(
                 }
             }
 
-            // 9. Error & Event Logs
+            // 9. Error & Event Logs + Logcat Export
             item {
-                SectionCard("8. Native Logs & Diagnostics") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionCard("8. Native Logs & Logcat Export") {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ActionBtn("Export Log File", Icons.Default.SaveAlt, enabled = !state.isExportingLogs, onClick = onExportLogs)
+                        ActionBtn("Share Logcat", Icons.Default.Share, enabled = !state.isExportingLogs, onClick = onShareLogs)
+                        ActionBtn("Copy", Icons.Default.ContentCopy, enabled = !state.isExportingLogs, onClick = onCopyLogs)
                         ActionBtn("Refresh", Icons.Default.Refresh, enabled = state.nativeLoaded, onClick = onRefreshLogs)
                         ActionBtn("Clear", Icons.Default.DeleteOutline, enabled = state.logsText.isNotBlank(), onClick = onClearLogs)
+                    }
+                    if (state.isExportingLogs) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                    }
+                    if (state.lastExportMessage.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(state.lastExportMessage, color = GoodGreen, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 80.dp, max = 200.dp)
+                            .heightIn(min = 90.dp, max = 220.dp)
                             .background(Color(0xFF070B11), RoundedCornerShape(8.dp))
                             .padding(8.dp)
                             .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
                     ) {
                         Text(
                             text = state.logsText.ifBlank { "No log entries recorded yet." },

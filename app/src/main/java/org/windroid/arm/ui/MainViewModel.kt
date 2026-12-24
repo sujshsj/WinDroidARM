@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.windroid.arm.device.DeviceInfoCollector
+import org.windroid.arm.diagnostics.LogExportManager
 import org.windroid.arm.iso.IsoDownloadService
 import org.windroid.arm.iso.IsoDownloadStateStore
 import org.windroid.arm.iso.IsoState
@@ -33,6 +34,8 @@ import org.windroid.arm.vm.VmController
 
 data class MainUiState(
     val isScanning: Boolean = false,
+    val isExportingLogs: Boolean = false,
+    val lastExportMessage: String = "",
     val nativeLoaded: Boolean = NativeBridge.isLoaded,
     val report: FullDeviceReport = FullDeviceReport(),
     val compatProfiles: List<CompatProfileEntry> = emptyList(),
@@ -368,7 +371,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() {
         if (NativeBridge.isLoaded) NativeBridge.nativeClearLogs()
-        _uiState.update { it.copy(logsText = "") }
+        _uiState.update { it.copy(logsText = "", lastExportMessage = "") }
+    }
+
+    fun exportLogsToUri(targetUri: Uri) {
+        val snap = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExportingLogs = true, lastExportMessage = "Collecting app logcat and saving file…") }
+            val result = LogExportManager.writeExportToUri(
+                context = getApplication(),
+                targetUri = targetUri,
+                report = snap.report,
+                avfSummary = snap.avfProbeSummary,
+                vmStateLabel = snap.vmStateLabel,
+                graphicsStatus = snap.graphicsStatus,
+                isoStatus = snap.isoStatus,
+                fallbackLogs = snap.logsText
+            )
+            _uiState.update {
+                it.copy(
+                    isExportingLogs = false,
+                    lastExportMessage = result.message,
+                    statusBanner = result.message
+                )
+            }
+        }
+    }
+
+    fun prepareShareLogFile(onReady: (Intent) -> Unit) {
+        val snap = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExportingLogs = true, lastExportMessage = "Preparing diagnostic logcat file for sharing…") }
+            val result = LogExportManager.buildAndCacheExport(
+                context = getApplication(),
+                report = snap.report,
+                avfSummary = snap.avfProbeSummary,
+                vmStateLabel = snap.vmStateLabel,
+                graphicsStatus = snap.graphicsStatus,
+                isoStatus = snap.isoStatus,
+                fallbackLogs = snap.logsText
+            )
+            _uiState.update {
+                it.copy(
+                    isExportingLogs = false,
+                    lastExportMessage = result.message,
+                    statusBanner = result.message
+                )
+            }
+            if (result.ok && result.cachedFile != null) {
+                val shareIntent = LogExportManager.createShareIntent(getApplication(), result.cachedFile)
+                onReady(shareIntent)
+            }
+        }
+    }
+
+    fun getRedactedLogsSnapshot(onReady: (String) -> Unit) {
+        val snap = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val nativeLogs = if (NativeBridge.isLoaded) NativeBridge.nativeGetRecentLogs(500) else snap.logsText
+            val logcat = LogExportManager.captureAppLogcat()
+            val text = LogExportManager.formatDiagnosticReport(
+                report = snap.report,
+                avfSummary = snap.avfProbeSummary,
+                vmStateLabel = snap.vmStateLabel,
+                graphicsStatus = snap.graphicsStatus,
+                isoStatus = snap.isoStatus,
+                nativeLogs = nativeLogs,
+                appLogcat = logcat
+            )
+            _uiState.update {
+                it.copy(
+                    lastExportMessage = "Copied diagnostic report + app logcat to clipboard (${text.length} chars).",
+                    statusBanner = "Copied diagnostic report + app logcat to clipboard."
+                )
+            }
+            launch(Dispatchers.Main) { onReady(text) }
+        }
     }
 
     fun setDownloadDialog(open: Boolean) = _uiState.update {

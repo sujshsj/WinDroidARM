@@ -98,5 +98,20 @@ int main() {
     W_CHECK(!x86Rep.meetsMinimumArm64);
     W_CHECK(!x86Rep.blockers.empty());
 
+    // Real-device SM6375 profile check (from user log: aarch64, SM6375, 8 cores, Adreno 619, Vulkan 1.3.128)
+    HardwareInfo sm6375 = hw;
+    sm6375.socName = "SM6375";
+    sm6375.hardware = "Qualcomm";
+    auto smRep = db.Evaluate(
+        sm6375, gpu,
+        BackendAvailability::NOT_AVAILABLE,
+        BackendAvailability::NOT_AVAILABLE,
+        BackendAvailability::NOT_AVAILABLE,
+        BackendAvailability::NOT_AVAILABLE,
+        BackendAvailability::NOT_IMPLEMENTED);
+    W_CHECK(smRep.matchedProfileId == "qualcomm-snapdragon-695-sm6375");
+    W_CHECK(smRep.windowsBootStatus == CapabilityStatus::UNKNOWN);
+    W_CHECK(smRep.guestGpuAccelStatus == CapabilityStatus::UNKNOWN);
+
     return wtest::Summary("test_scanner_compat");
 }

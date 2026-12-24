@@ -1,6 +1,10 @@
 package org.windroid.arm
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +17,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import org.windroid.arm.diagnostics.LogExportManager
 import org.windroid.arm.ui.DashboardScreen
 import org.windroid.arm.ui.MainViewModel
 
@@ -22,6 +27,14 @@ class MainActivity : ComponentActivity() {
     private val isoPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             viewModel.importIso(uri)
+        }
+    }
+
+    private val logExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportLogsToUri(uri)
         }
     }
 
@@ -35,6 +48,11 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun copyTextToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +91,17 @@ class MainActivity : ComponentActivity() {
                     onToggleSurface = viewModel::toggleSurfacePreview,
                     onGraphicsStatus = viewModel::onGraphicsStatus,
                     onRefreshLogs = viewModel::refreshLogs,
+                    onExportLogs = { logExportLauncher.launch(LogExportManager.suggestedFileName()) },
+                    onShareLogs = {
+                        viewModel.prepareShareLogFile { shareIntent ->
+                            startActivity(Intent.createChooser(shareIntent, "Share WinDroid ARM Logcat"))
+                        }
+                    },
+                    onCopyLogs = {
+                        viewModel.getRedactedLogsSnapshot { text ->
+                            copyTextToClipboard("WinDroid ARM Diagnostics", text)
+                        }
+                    },
                     onClearLogs = viewModel::clearLogs,
                     onDismissDownload = { viewModel.setDownloadDialog(false) },
                     onDismissVerify = { viewModel.setVerifyDialog(false) },
