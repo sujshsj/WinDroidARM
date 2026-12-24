@@ -2,20 +2,26 @@ package org.windroid.arm.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.windroid.arm.device.DeviceInfoCollector
+import org.windroid.arm.iso.IsoDownloadService
+import org.windroid.arm.iso.IsoDownloadStateStore
 import org.windroid.arm.iso.IsoState
 import org.windroid.arm.iso.IsoStatus
+import org.windroid.arm.iso.OfficialMicrosoftDownloadPolicy
 import org.windroid.arm.iso.WindowsIsoManager
 import org.windroid.arm.nativecore.CompatProfileEntry
 import org.windroid.arm.nativecore.FullDeviceReport
@@ -31,6 +37,11 @@ data class MainUiState(
     val report: FullDeviceReport = FullDeviceReport(),
     val compatProfiles: List<CompatProfileEntry> = emptyList(),
     val isoStatus: IsoStatus = IsoStatus(),
+    val canResumeSavedDownload: Boolean = false,
+    val isMeteredNetwork: Boolean = false,
+    val availableIsoStorageBytes: Long = 0L,
+    val pendingInterceptedIso: InterceptedIsoDownload? = null,
+    val showOfficialBrowser: Boolean = false,
     val vmConfig: VmConfiguration = VmConfiguration(),
     val vmStateLabel: String = "UNAVAILABLE",
     val graphicsStatus: String = "M0 Vulkan surface detached",
@@ -47,16 +58,21 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val collector = DeviceInfoCollector(application)
     private val isoManager = WindowsIsoManager(application)
+    private val downloadStore = IsoDownloadStateStore(application)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
-        val existingIso = isoManager.detectExistingIso()
+        val savedDownload = downloadStore.load()
+        val existingIso = isoManager.detectExistingIso(savedDownload)
         _uiState.update {
             it.copy(
                 isoStatus = existingIso,
-                vmConfig = it.vmConfig.copy(isoPath = existingIso.filePath),
+                canResumeSavedDownload = savedDownload != null && savedDownload.userConfirmed && savedDownload.url.isNotBlank() && existingIso.state == IsoState.PAUSED,
+                availableIsoStorageBytes = isoManager.availableStorageBytes(),
+                isMeteredNetwork = isActiveNetworkMetered(),
+                vmConfig = it.vmConfig.copy(isoPath = if (existingIso.state != IsoState.PAUSED) existingIso.filePath else ""),
                 statusBanner = if (NativeBridge.isLoaded) {
                     "Ready. Native C++20 core loaded."
                 } else {
@@ -64,7 +80,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+        observeDownloadService()
         scanDevice()
+    }
+
+    private fun observeDownloadService() {
+        viewModelScope.launch {
+            IsoDownloadService.statusFlow.filterNotNull().collect { liveStatus ->
+                val saved = downloadStore.load()
+                _uiState.update {
+                    it.copy(
+                        isoStatus = liveStatus,
+                        canResumeSavedDownload = saved != null && saved.userConfirmed && saved.url.isNotBlank() && liveStatus.state == IsoState.PAUSED,
+                        vmConfig = if (liveStatus.state == IsoState.READY_UNVERIFIED ||
+                            liveStatus.state == IsoState.VERIFIED_MATCH
+                        ) {
+                            it.vmConfig.copy(isoPath = liveStatus.filePath)
+                        } else {
+                            it.vmConfig
+                        },
+                        statusBanner = liveStatus.message
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isActiveNetworkMetered(): Boolean {
+        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java) ?: return false
+        return cm.isActiveNetworkMetered
     }
 
     fun scanDevice() {
@@ -79,6 +123,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isScanning = false,
                         avfProbeSummary = avf.summary,
+                        availableIsoStorageBytes = isoManager.availableStorageBytes(),
+                        isMeteredNetwork = isActiveNetworkMetered(),
                         statusBanner = "Native core unavailable: ${NativeBridge.loadError}"
                     )
                 }
@@ -113,6 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     report = parsed ?: it.report,
                     compatProfiles = profiles,
                     avfProbeSummary = avf.summary,
+                    availableIsoStorageBytes = isoManager.availableStorageBytes(),
+                    isMeteredNetwork = isActiveNetworkMetered(),
                     vmStateLabel = if (hasBackend) "STOPPED" else "UNAVAILABLE",
                     logsText = logs,
                     statusBanner = parsed?.compatibility?.summary ?: "Scan failed to parse native report."
@@ -160,49 +208,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startConfirmedOfficialDownload(directHttpsUrl: String) {
-        _uiState.update { it.copy(showDownloadDialog = false) }
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isoStatus = it.isoStatus.copy(
-                        state = IsoState.DOWNLOADING,
-                        message = "Starting confirmed download from Microsoft..."
-                    )
-                )
-            }
-            val result = isoManager.downloadConfirmedIso(
-                directHttpsUrl = directHttpsUrl,
-                userConfirmedLargeDownload = true
-            ) { done, total ->
-                val pct = if (total > 0) " (${done * 100 / total}%)" else ""
-                _uiState.update {
-                    it.copy(
-                        isoStatus = it.isoStatus.copy(
-                            state = IsoState.DOWNLOADING,
-                            downloadedBytes = done,
-                            totalBytes = total,
-                            message = "Downloading: ${done / (1024 * 1024)} MB$pct"
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    isoStatus = result,
-                    vmConfig = it.vmConfig.copy(isoPath = result.filePath),
-                    statusBanner = result.message
-                )
-            }
+    fun openOfficialDownloadBrowser() {
+        _uiState.update {
+            it.copy(
+                showDownloadDialog = false,
+                showOfficialBrowser = true,
+                availableIsoStorageBytes = isoManager.availableStorageBytes(),
+                isMeteredNetwork = isActiveNetworkMetered()
+            )
         }
     }
 
+    fun onOfficialIsoLinkCaptured(captured: InterceptedIsoDownload) {
+        _uiState.update {
+            it.copy(
+                showOfficialBrowser = false,
+                pendingInterceptedIso = captured,
+                showDownloadDialog = true,
+                availableIsoStorageBytes = isoManager.availableStorageBytes(),
+                isMeteredNetwork = isActiveNetworkMetered(),
+                statusBanner = "Official Microsoft ISO link captured! Confirm below to start background download."
+            )
+        }
+    }
+
+    fun startConfirmedOfficialDownload(directHttpsUrl: String, fileNameOverride: String? = null) {
+        val safeName = fileNameOverride?.takeIf { it.isNotBlank() }
+            ?: OfficialMicrosoftDownloadPolicy.extractSafeIsoFileName(directHttpsUrl, null)
+        _uiState.update {
+            it.copy(
+                showDownloadDialog = false,
+                pendingInterceptedIso = null,
+                isoStatus = it.isoStatus.copy(
+                    state = IsoState.DOWNLOADING,
+                    fileName = safeName,
+                    message = "Starting background download from Microsoft…"
+                ),
+                statusBanner = "Background official ISO download started ($safeName)."
+            )
+        }
+        val app = getApplication<Application>()
+        val intent = Intent(app, IsoDownloadService::class.java).apply {
+            action = IsoDownloadService.ACTION_START
+            putExtra(IsoDownloadService.EXTRA_URL, directHttpsUrl)
+            putExtra(IsoDownloadService.EXTRA_FILE_NAME, safeName)
+            putExtra(IsoDownloadService.EXTRA_CONFIRMED, true)
+        }
+        ContextCompat.startForegroundService(app, intent)
+    }
+
     fun pauseIsoDownload() {
-        isoManager.requestPause()
+        val app = getApplication<Application>()
+        app.startService(Intent(app, IsoDownloadService::class.java).setAction(IsoDownloadService.ACTION_PAUSE))
+    }
+
+    fun resumeIsoDownload() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, IsoDownloadService::class.java).setAction(IsoDownloadService.ACTION_RESUME)
+        ContextCompat.startForegroundService(app, intent)
+    }
+
+    fun cancelIsoDownload() {
+        val app = getApplication<Application>()
+        app.startService(Intent(app, IsoDownloadService::class.java).setAction(IsoDownloadService.ACTION_CANCEL))
+        downloadStore.clear()
+        _uiState.update {
+            it.copy(
+                canResumeSavedDownload = false,
+                isoStatus = IsoStatus(),
+                statusBanner = "ISO download cancelled."
+            )
+        }
     }
 
     fun openOfficialMicrosoftPage() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(WindowsIsoManager.OFFICIAL_MICROSOFT_DOWNLOAD_PAGE)).apply {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(OfficialMicrosoftDownloadPolicy.OFFICIAL_PAGE_URL)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { getApplication<Application>().startActivity(intent) }
@@ -291,7 +371,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(logsText = "") }
     }
 
-    fun setDownloadDialog(open: Boolean) = _uiState.update { it.copy(showDownloadDialog = open) }
+    fun setDownloadDialog(open: Boolean) = _uiState.update {
+        it.copy(
+            showDownloadDialog = open,
+            pendingInterceptedIso = if (!open) null else it.pendingInterceptedIso,
+            availableIsoStorageBytes = isoManager.availableStorageBytes(),
+            isMeteredNetwork = isActiveNetworkMetered()
+        )
+    }
+
+    fun setOfficialBrowser(open: Boolean) = _uiState.update { it.copy(showOfficialBrowser = open) }
     fun setVerifyDialog(open: Boolean) = _uiState.update { it.copy(showVerifyDialog = open) }
     fun setConfigDialog(open: Boolean) = _uiState.update { it.copy(showConfigDialog = open) }
     fun setProfilesDialog(open: Boolean) = _uiState.update { it.copy(showProfilesDialog = open) }

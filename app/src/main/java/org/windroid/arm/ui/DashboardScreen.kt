@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -57,10 +58,15 @@ fun DashboardScreen(
     onScan: () -> Unit,
     onCheckCompatibility: () -> Unit,
     onImportIso: () -> Unit,
+    onOpenOfficialBrowser: () -> Unit,
+    onIsoLinkCaptured: (InterceptedIsoDownload) -> Unit,
+    onDismissBrowser: () -> Unit,
     onOpenDownloadDialog: () -> Unit,
     onOpenOfficialPage: () -> Unit,
-    onConfirmDownload: (String) -> Unit,
+    onConfirmDownload: (String, String?) -> Unit,
     onPauseDownload: () -> Unit,
+    onResumeDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onOpenVerifyDialog: () -> Unit,
     onVerifyIso: (String) -> Unit,
     onOpenConfigDialog: () -> Unit,
@@ -133,10 +139,10 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ActionBtn("Scan Device", Icons.Default.Refresh, enabled = !state.isScanning, onClick = onScan)
-                        ActionBtn("Check Compatibility", Icons.Default.FactCheck, enabled = state.nativeLoaded, onClick = onCheckCompatibility)
+                        ActionBtn("Check Compatibility", Icons.AutoMirrored.Filled.FactCheck, enabled = state.nativeLoaded, onClick = onCheckCompatibility)
                         ActionBtn("Import Windows ISO", Icons.Default.FolderOpen, enabled = true, onClick = onImportIso)
-                        ActionBtn("Download Official ISO", Icons.Default.Download, enabled = state.isoStatus.state != IsoState.DOWNLOADING, onClick = onOpenDownloadDialog)
-                        ActionBtn("Verify ISO", Icons.Default.VerifiedUser, enabled = state.isoStatus.filePath.isNotBlank(), onClick = onOpenVerifyDialog)
+                        ActionBtn("Download Official ISO", Icons.Default.Download, enabled = state.isoStatus.state != IsoState.DOWNLOADING, onClick = onOpenOfficialBrowser)
+                        ActionBtn("Verify ISO", Icons.Default.VerifiedUser, enabled = state.isoStatus.filePath.isNotBlank() && state.isoStatus.state != IsoState.DOWNLOADING && state.isoStatus.state != IsoState.PAUSED, onClick = onOpenVerifyDialog)
                         ActionBtn("Configure VM", Icons.Default.Tune, enabled = true, onClick = onOpenConfigDialog)
                     }
                     Spacer(Modifier.height(8.dp))
@@ -309,7 +315,26 @@ fun DashboardScreen(
                         val progress = if (iso.totalBytes > 0L) (iso.downloadedBytes.toFloat() / iso.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
                         Spacer(Modifier.height(6.dp))
-                        ActionBtn("Pause Download", Icons.Default.Pause, enabled = true, onClick = onPauseDownload)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionBtn("Pause Download", Icons.Default.Pause, enabled = true, onClick = onPauseDownload)
+                            ActionBtn("Cancel", Icons.Default.Close, enabled = true, onClick = onCancelDownload)
+                        }
+                    } else if (iso.state == IsoState.PAUSED) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.canResumeSavedDownload) {
+                                ActionBtn("Resume Download", Icons.Default.PlayArrow, enabled = true, onClick = onResumeDownload)
+                            } else {
+                                ActionBtn("Refresh Official Link", Icons.Default.OpenInBrowser, enabled = true, onClick = onOpenOfficialBrowser)
+                            }
+                            ActionBtn("Cancel", Icons.Default.DeleteOutline, enabled = true, onClick = onCancelDownload)
+                        }
+                    } else if (iso.state == IsoState.NONE) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionBtn("Open Official Portal", Icons.Default.OpenInBrowser, enabled = true, onClick = onOpenOfficialBrowser)
+                            ActionBtn("Paste Official Link", Icons.Default.Link, enabled = true, onClick = onOpenDownloadDialog)
+                        }
                     }
                 }
             }
@@ -354,8 +379,18 @@ fun DashboardScreen(
         }
     }
 
+    if (state.showOfficialBrowser) {
+        OfficialIsoBrowserDialog(
+            onIsoLinkCaptured = onIsoLinkCaptured,
+            onDismiss = onDismissBrowser
+        )
+    }
     if (state.showDownloadDialog) {
         DownloadIsoDialog(
+            intercepted = state.pendingInterceptedIso,
+            availableStorageBytes = state.availableIsoStorageBytes,
+            isMeteredNetwork = state.isMeteredNetwork,
+            onOpenOfficialBrowser = onOpenOfficialBrowser,
             onOpenOfficialPage = onOpenOfficialPage,
             onConfirmDownload = onConfirmDownload,
             onDismiss = onDismissDownload
@@ -490,45 +525,84 @@ private fun ActionBtn(
 
 @Composable
 private fun DownloadIsoDialog(
+    intercepted: InterceptedIsoDownload?,
+    availableStorageBytes: Long,
+    isMeteredNetwork: Boolean,
+    onOpenOfficialBrowser: () -> Unit,
     onOpenOfficialPage: () -> Unit,
-    onConfirmDownload: (String) -> Unit,
+    onConfirmDownload: (String, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var directUrl by remember { mutableStateOf("") }
-    var confirmedLarge by remember { mutableStateOf(false) }
+    var directUrl by remember(intercepted) { mutableStateOf(intercepted?.url.orEmpty()) }
+    var confirmedLarge by remember(intercepted) { mutableStateOf(false) }
+    val sizeLabel = if (intercepted != null && intercepted.contentLength > 0L) {
+        formatBytes(intercepted.contentLength)
+    } else {
+        "~5–7 GiB (estimated)"
+    }
+    val hasSpace = availableStorageBytes >= WindowsIsoManager.MIN_ISO_SPACE_BYTES
+    val isAllowedUrl = org.windroid.arm.iso.OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl(directUrl)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardBg,
-        title = { Text("Download Official Windows 11 ARM64 ISO", color = Color.White, fontSize = 16.sp) },
+        title = {
+            Text(
+                if (intercepted != null) "Confirm Official ISO Download" else "Download Official Windows 11 ARM64 ISO",
+                color = Color.White,
+                fontSize = 16.sp
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Microsoft provides time-limited official ARM64 ISO links (~5–7 GB) interactively at microsoft.com. WinDroid ARM blocks non-Microsoft hosts and never starts a multi-GB download automatically.",
-                    color = MutedText,
-                    fontSize = 12.sp
-                )
-                OutlinedButton(onClick = onOpenOfficialPage, border = BorderStroke(1.dp, AccentCyan)) {
-                    Text("Open Microsoft Official Download Page", color = AccentCyan, fontSize = 12.sp)
+                if (intercepted != null) {
+                    Text("Captured official Microsoft link automatically (no copy-paste needed):", color = GoodGreen, fontSize = 11.sp)
+                    InfoRow("File", intercepted.suggestedFileName)
+                    InfoRow("Download Size", sizeLabel)
+                    InfoRow("Free Storage", "${formatBytes(availableStorageBytes)} ${if (hasSpace) "(OK)" else "(LOW)"}")
+                    InfoRow("Network", if (isMeteredNetwork) "Metered / Mobile Data" else "Unmetered / Wi-Fi")
+                    if (isMeteredNetwork) {
+                        Text("Warning: You are on a metered/mobile data connection.", color = WarnAmber, fontSize = 11.sp)
+                    }
+                    if (!hasSpace) {
+                        Text("Warning: Need at least 8 GiB free storage to download.", color = BadRed, fontSize = 11.sp)
+                    }
+                } else {
+                    Text(
+                        "Open Microsoft's official portal inside WinDroid ARM to pick your edition & language — the app automatically catches the download link and asks for confirmation before downloading.",
+                        color = MutedText,
+                        fontSize = 12.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenOfficialBrowser, colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)) {
+                            Text("Open In-App Portal", fontSize = 11.sp)
+                        }
+                        OutlinedButton(onClick = onOpenOfficialPage, border = BorderStroke(1.dp, CardBorder)) {
+                            Text("External Browser", color = Color.White, fontSize = 11.sp)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = directUrl,
+                        onValueChange = { directUrl = it },
+                        label = { Text("Or paste official Microsoft HTTPS link") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                OutlinedTextField(
-                    value = directUrl,
-                    onValueChange = { directUrl = it },
-                    label = { Text("Official Microsoft HTTPS ISO link") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (directUrl.isNotBlank() && !isAllowedUrl) {
+                    Text("Only official Microsoft HTTPS hosts are allowed.", color = BadRed, fontSize = 11.sp)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = confirmedLarge, onCheckedChange = { confirmedLarge = it })
-                    Text("I confirm downloading a multi-GB file over my network.", color = Color.White, fontSize = 11.sp)
+                    Text("I confirm downloading this multi-GB official ISO in the background.", color = Color.White, fontSize = 11.sp)
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirmDownload(directUrl.trim()) },
-                enabled = confirmedLarge && directUrl.startsWith("https://")
-            ) { Text("Start Download") }
+                onClick = { onConfirmDownload(directUrl.trim(), intercepted?.suggestedFileName) },
+                enabled = confirmedLarge && isAllowedUrl && hasSpace
+            ) { Text("Start Background Download") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

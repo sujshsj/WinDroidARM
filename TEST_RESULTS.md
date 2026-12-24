@@ -33,7 +33,9 @@ Command: `gradle --no-daemon testDebugUnitTest`
 
 | Suite | Tests | Failures | Errors | Skipped | Time |
 |---|---|---|---|---|---|
-| `org.windroid.arm.VmAndIsoUnitTest` | 3 | 0 | 0 | 0 | 0.105s |
+| `org.windroid.arm.VmAndIsoUnitTest` | 5 | 0 | 0 | 0 | 0.116s |
+
+Includes `OfficialMicrosoftDownloadPolicy` allowlist/spoof-rejection, ISO detection, filename sanitization, metered warning, `VmController` security policies, and `NativeJsonParser` tests.
 
 ## Physical Android Device Tests (NOT TESTED)
 

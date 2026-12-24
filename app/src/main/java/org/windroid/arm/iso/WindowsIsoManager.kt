@@ -55,7 +55,9 @@ class WindowsIsoManager(private val context: Context) {
     }
     private val pauseRequested = AtomicBoolean(false)
 
-    fun detectExistingIso(): IsoStatus {
+    fun isoDirectory(): File = isoDir
+
+    fun detectExistingIso(saved: PersistedIsoDownload? = null): IsoStatus {
         val existing = isoDir.listFiles()?.firstOrNull { it.extension.equals("iso", ignoreCase = true) && it.length() > 0 }
         val partial = isoDir.listFiles()?.firstOrNull { it.name.endsWith(".iso.part") && it.length() > 0 }
         return when {
@@ -71,8 +73,13 @@ class WindowsIsoManager(private val context: Context) {
                 state = IsoState.PAUSED,
                 fileName = partial.name.removeSuffix(".part"),
                 filePath = partial.absolutePath,
+                totalBytes = if (saved?.fileName == partial.name.removeSuffix(".part")) saved.totalBytes else 0L,
                 downloadedBytes = partial.length(),
-                message = "Partial ISO download found (${partial.length() / (1024 * 1024)} MB). Resume when ready."
+                message = if (saved != null && saved.userConfirmed && saved.url.isNotBlank()) {
+                    "Paused download found (${partial.length() / (1024 * 1024)} MB). Tap Resume Download to continue."
+                } else {
+                    "Partial ISO download found (${partial.length() / (1024 * 1024)} MB). Open official page to resume."
+                }
             )
             else -> IsoStatus()
         }
@@ -155,20 +162,10 @@ class WindowsIsoManager(private val context: Context) {
                 message = "Explicit user confirmation is required before downloading multi-GB ISO media."
             )
         }
-        val parsed = runCatching { URL(directHttpsUrl) }.getOrNull()
-        if (parsed == null || !parsed.protocol.equals("https", ignoreCase = true)) {
+        if (!OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl(directHttpsUrl)) {
             return@withContext IsoStatus(
                 state = IsoState.ERROR,
-                message = "Download URL must be a valid HTTPS link from Microsoft's official download portal."
-            )
-        }
-        val host = parsed.host.lowercase()
-        val allowedOfficial = host.endsWith(".microsoft.com") || host.endsWith(".microsoftonline.com") ||
-            host == "software.download.prss.microsoft.com" || host == "software-static.download.prss.microsoft.com"
-        if (!allowedOfficial) {
-            return@withContext IsoStatus(
-                state = IsoState.ERROR,
-                message = "Blocked non-Microsoft download host ($host). WinDroid ARM allows only official Microsoft sources."
+                message = "Blocked non-Microsoft download host. WinDroid ARM allows only official Microsoft HTTPS sources."
             )
         }
         if (!hasEnoughStorageForIso(MIN_ISO_SPACE_BYTES)) {
@@ -184,6 +181,7 @@ class WindowsIsoManager(private val context: Context) {
         val finalFile = File(isoDir, safeName)
         var existingBytes = if (partFile.exists()) partFile.length() else 0L
 
+        val parsed = URL(directHttpsUrl)
         var conn: HttpURLConnection? = null
         try {
             conn = (parsed.openConnection() as HttpURLConnection).apply {

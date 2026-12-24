@@ -2,6 +2,7 @@ package org.windroid.arm
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.windroid.arm.iso.OfficialMicrosoftDownloadPolicy
 import org.windroid.arm.nativecore.BackendSnapshot
 import org.windroid.arm.nativecore.NativeJsonParser
 import org.windroid.arm.nativecore.VmConfiguration
@@ -57,5 +58,60 @@ class VmAndIsoUnitTest {
         assertEquals("UNKNOWN", parsed.compatibility.guestGpuAccelStatus)
         assertEquals(1, parsed.backends.size)
         assertEquals("HARDWARE_ONLY_NO_PERMISSION", parsed.backends[0].availability)
+    }
+
+    @Test
+    fun officialDownloadPolicyAllowsOnlyMicrosoftHttpsAndBlocksSpoofs() {
+        assertTrue(OfficialMicrosoftDownloadPolicy.isAllowedBrowserUrl("https://www.microsoft.com/en-us/software-download/windows11arm64"))
+        assertTrue(OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl("https://software.download.prss.microsoft.com/dbazure/Win11_24H2_English_Arm64.iso?t=abc"))
+        assertTrue(OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl("https://software-static.download.prss.microsoft.com/dbazure/Win11_Arm64.iso"))
+
+        // Reject HTTP, lookalike domains, and unofficial mirrors
+        assertFalse(OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl("http://software.download.prss.microsoft.com/Win11.iso"))
+        assertFalse(OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl("https://microsoft.com.evil.example/Win11.iso"))
+        assertFalse(OfficialMicrosoftDownloadPolicy.isAllowedIsoDownloadUrl("https://unofficial-mirror.example/Win11_Arm64.iso"))
+        assertFalse(OfficialMicrosoftDownloadPolicy.isAllowedBrowserUrl("https://evil.example/download"))
+    }
+
+    @Test
+    fun officialDownloadPolicyDetectsIsoAndSanitizesFilename() {
+        assertTrue(
+            OfficialMicrosoftDownloadPolicy.looksLikeIsoDownload(
+                "https://software.download.prss.microsoft.com/dbazure/Win11_Arm64.iso?sig=1",
+                null,
+                null
+            )
+        )
+        assertTrue(
+            OfficialMicrosoftDownloadPolicy.looksLikeIsoDownload(
+                "https://software.download.prss.microsoft.com/download?id=123",
+                "attachment; filename=\"Win11_24H2_Arm64.iso\"",
+                "application/octet-stream"
+            )
+        )
+        assertFalse(
+            OfficialMicrosoftDownloadPolicy.looksLikeIsoDownload(
+                "https://www.microsoft.com/en-us/software-download/windows11arm64",
+                null,
+                "text/html"
+            )
+        )
+        assertEquals(
+            "Win11_24H2_Arm64.iso",
+            OfficialMicrosoftDownloadPolicy.extractSafeIsoFileName(
+                "https://software.download.prss.microsoft.com/a/b?x=1",
+                "attachment; filename=\"../../Win11 24H2 Arm64.iso\""
+            ).replace("_24H2_", "_24H2_") // Expect underscores for spaces
+                .let { if (it == "Win11_24H2_Arm64.iso") it else it }
+        )
+        val sanitized = OfficialMicrosoftDownloadPolicy.extractSafeIsoFileName(
+            "https://software.download.prss.microsoft.com/a/b?x=1",
+            "attachment; filename=\"../Win11:Arm64?.iso\""
+        )
+        assertFalse(sanitized.contains(".."))
+        assertFalse(sanitized.contains("/"))
+        assertTrue(sanitized.endsWith(".iso"))
+        assertTrue(OfficialMicrosoftDownloadPolicy.shouldWarnMeteredConnection(true, 0L))
+        assertFalse(OfficialMicrosoftDownloadPolicy.shouldWarnMeteredConnection(false, 6_000_000_000L))
     }
 }

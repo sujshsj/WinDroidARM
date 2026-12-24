@@ -13,12 +13,12 @@ The initial baseline commit `46633f9` referenced in the mission prompt was not p
 | 3 | Device Scanner | DONE | `HardwareDetector` (procfs, uname, statvfs, Android properties, `/dev/{kvm,gunyah,gzvm}` `errno` probes) + `DeviceInfoCollector` + `AvfRuntimeProbe`. |
 | 4 | Compatibility Database | DONE | `CompatibilityDatabase` with 7 chipset family profiles + dynamic evaluation for arbitrary new ARM64 devices across 7 capability statuses. |
 | 5 | Virtualization Research & Backends | DONE (Probes + research; VMM execution **NOT AVAILABLE/BLOCKED**) | Researched AVF, pKVM, Gunyah, GenieZone, KVM, `viogpudo`, `viogpu3d`, Mesa Venus, Neptune. Implemented modular `IVmBackend` + 5 honest backend probes. |
-| 6 | Windows 11 ISO Manager | DONE | `IsoVerifier` (C++20 FIPS 180-4 SHA-256 + ISO-9660/UDF parser) + `WindowsIsoManager` (official Microsoft allowlist, SAF import, resumable download, explicit user confirmation guard). |
+| 6 | Windows 11 ISO Manager | DONE | `IsoVerifier` (C++20 FIPS 180-4 SHA-256 + ISO-9660/UDF parser) + `OfficialIsoBrowserDialog` (in-app locked-origin Microsoft browser auto-capturing official `.iso` links) + `IsoDownloadService` (`dataSync` foreground resumable downloader with Pause/Resume/Cancel, bounded retries, auto-verify) + `OfficialMicrosoftDownloadPolicy` + `IsoDownloadStateStore`. |
 | 7 | Windows VM Configuration & Lifecycle | DONE (Policy & interface; real NT boot **BLOCKED**) | `VmConfig` validation enforces ARM64, RAM headroom, Secure Boot ON, TPM 2.0 ON, and blocks test-signed 3D drivers. Stub backends report `NOT_AVAILABLE` / `NOT_IMPLEMENTED`. |
 | 8 | Display and Input | DONE | Lock-bounded `DisplayBuffer` (BGRA/RGBA, stride, dirty-rect clamping) + `InputEventQueue` + `VulkanSurfaceHost` touch/key dispatch. |
 | 9 | Performance Engine | DONE | `PerformanceEngine` (measured avg/p95 frame time, real FPS, thermal-aware vCPU caps), `-O2`, 16 KB ELF page alignment, R8 minification. |
-| 10 | Full Integration | DONE | Unified Material 3 Jetpack Compose `DashboardScreen` wired to `MainViewModel`, `NativeBridge`, `WindowsIsoManager`, `VulkanSurfaceHost`, and `VmForegroundService`. |
-| 11 | Final QA | DONE (Automated; physical device **NOT TESTED**) | CTest 6/6 (127 checks), `cppcheck` 0 findings, JUnit 3/3, `lintVitalRelease`, `apksigner`, `zipalign -P 16`, `llvm-readelf`, `llvm-nm`. |
+| 10 | Full Integration | DONE | Unified Material 3 Jetpack Compose `DashboardScreen` wired to `MainViewModel`, `NativeBridge`, `WindowsIsoManager`, `IsoDownloadService`, `VulkanSurfaceHost`, and `VmForegroundService`. |
+| 11 | Final QA | DONE (Automated; physical device **NOT TESTED**) | CTest 6/6 (127 checks), `cppcheck` 0 findings, JUnit 5/5, `lintVitalRelease`, `apksigner`, `zipalign -P 16`, `llvm-readelf`, `llvm-nm`, 0 compiler warnings. |
 | 12 | Final APK | DONE | Release APK (3.6 MB) and Debug APK (54 MB) generated and verified. |
 
 ## Highest Achieved Completion Level

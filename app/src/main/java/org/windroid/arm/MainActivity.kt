@@ -1,5 +1,8 @@
 package org.windroid.arm
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import org.windroid.arm.ui.DashboardScreen
 import org.windroid.arm.ui.MainViewModel
 
@@ -18,6 +22,18 @@ class MainActivity : ComponentActivity() {
     private val isoPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             viewModel.importIso(uri)
+        }
+    }
+
+    private val notificationPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Download still runs even if user declines notifications. */ }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -31,10 +47,21 @@ class MainActivity : ComponentActivity() {
                     onScan = viewModel::scanDevice,
                     onCheckCompatibility = viewModel::checkCompatibility,
                     onImportIso = { isoPicker.launch(arrayOf("*/*")) },
+                    onOpenOfficialBrowser = viewModel::openOfficialDownloadBrowser,
+                    onIsoLinkCaptured = viewModel::onOfficialIsoLinkCaptured,
+                    onDismissBrowser = { viewModel.setOfficialBrowser(false) },
                     onOpenDownloadDialog = { viewModel.setDownloadDialog(true) },
                     onOpenOfficialPage = viewModel::openOfficialMicrosoftPage,
-                    onConfirmDownload = viewModel::startConfirmedOfficialDownload,
+                    onConfirmDownload = { url, fileName ->
+                        requestNotificationPermissionIfNeeded()
+                        viewModel.startConfirmedOfficialDownload(url, fileName)
+                    },
                     onPauseDownload = viewModel::pauseIsoDownload,
+                    onResumeDownload = {
+                        requestNotificationPermissionIfNeeded()
+                        viewModel.resumeIsoDownload()
+                    },
+                    onCancelDownload = viewModel::cancelIsoDownload,
                     onOpenVerifyDialog = { viewModel.setVerifyDialog(true) },
                     onVerifyIso = viewModel::verifyIso,
                     onOpenConfigDialog = { viewModel.setConfigDialog(true) },
