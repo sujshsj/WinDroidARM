@@ -1,7 +1,9 @@
 #include "windroid/boot_preflight.hpp"
 
+#include "windroid/iso_boot_analyzer.hpp"
 #include "windroid/json_util.hpp"
 
+#include <iomanip>
 #include <sstream>
 
 namespace windroid {
@@ -17,6 +19,12 @@ std::string ShellQuote(const std::string& s) {
     }
     out.push_back('\'');
     return out;
+}
+
+std::string FormatGiB(uint64_t bytes) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1) << (static_cast<double>(bytes) / static_cast<double>(kGiB));
+    return oss.str();
 }
 
 } // namespace
@@ -36,6 +44,7 @@ std::string BootPreflightChecker::BuildAvfConfigJson(const BootPreflightInput& i
     std::ostringstream oss;
     oss << "{\n"
         << "  \"name\": " << json::Quote(input.vmConfig.vmName) << ",\n"
+        << "  \"vmm\": \"crosvm (AVF native, no QEMU)\",\n"
         << "  \"cpu_topology\": \"match_host\",\n"
         << "  \"num_vcpus\": " << input.vmConfig.vcpuCount << ",\n"
         << "  \"memory_mib\": " << input.vmConfig.memoryMb << ",\n"
@@ -50,36 +59,29 @@ std::string BootPreflightChecker::BuildAvfConfigJson(const BootPreflightInput& i
     oss << "\n  ],\n"
         << "  \"network\": " << (input.vmConfig.enableNetworking ? "true" : "false") << ",\n"
         << "  \"gpu\": { \"backend\": \"2d\", \"width\": " << input.vmConfig.displayWidth << ", \"height\": " << input.vmConfig.displayHeight << " },\n"
-        << "  \"windroid_notes\": \"Requires AVF @SystemApi permissions (MANAGE_VIRTUAL_MACHINE, USE_CUSTOM_VIRTUAL_MACHINE), ARM64 UEFI Secure Boot firmware, and TPM 2.0 device profile.\"\n"
+        << "  \"windroid_notes\": \"Native AVF/crosvm spec (no QEMU). Requires MANAGE_VIRTUAL_MACHINE, USE_CUSTOM_VIRTUAL_MACHINE, genuine ARM64 UEFI Secure Boot firmware, and TPM 2.0.\"\n"
         << "}";
     return oss.str();
 }
 
-std::string BootPreflightChecker::BuildQemuDiagnosticCommand(const BootPreflightInput& input) {
+std::string BootPreflightChecker::BuildCrosvmNativeCommand(const BootPreflightInput& input) {
     const std::string code = input.uefiCodePath.empty() ? "<AAVMF_CODE.ms.fd>" : input.uefiCodePath;
-    const std::string vars = input.uefiVarsPath.empty() ? "<AAVMF_VARS.ms.fd>" : input.uefiVarsPath;
     const std::string disk = input.vmConfig.diskImagePath.empty() ? "<win11_disk.img>" : input.vmConfig.diskImagePath;
     const std::string iso = input.vmConfig.isoPath.empty() ? "<Win11_ARM64_Official.iso>" : input.vmConfig.isoPath;
-    const std::string tpmSock = input.swtpmSocketPath.empty() ? "/tmp/swtpm-sock" : input.swtpmSocketPath;
 
     std::ostringstream oss;
-    oss << "qemu-system-aarch64 \\\n"
-        << "  -machine virt,gic-version=3 \\\n"
-        << "  -accel kvm -cpu host \\\n"
-        << "  -smp " << input.vmConfig.vcpuCount << " \\\n"
-        << "  -m " << input.vmConfig.memoryMb << "M \\\n"
-        << "  -drive if=pflash,format=raw,readonly=on,file=" << ShellQuote(code) << " \\\n"
-        << "  -drive if=pflash,format=raw,file=" << ShellQuote(vars) << " \\\n"
-        << "  -chardev socket,id=chrtpm,path=" << ShellQuote(tpmSock) << " \\\n"
-        << "  -tpmdev emulator,id=tpm0,chardev=chrtpm \\\n"
-        << "  -device tpm-tis-device,tpmdev=tpm0 \\\n"
-        << "  -device virtio-gpu-pci,xres=" << input.vmConfig.displayWidth << ",yres=" << input.vmConfig.displayHeight << " \\\n"
-        << "  -device qemu-xhci -device usb-kbd -device usb-tablet \\\n"
-        << "  -drive if=virtio,format=raw,file=" << ShellQuote(disk) << " \\\n"
-        << "  -cdrom " << ShellQuote(iso);
+    oss << "# Native ARM64 Rust VMM (crosvm / AVF) — NO QEMU\n"
+        << "crosvm run \\\n"
+        << "  --cpus " << input.vmConfig.vcpuCount << " \\\n"
+        << "  --mem " << input.vmConfig.memoryMb << " \\\n"
+        << "  --bios " << ShellQuote(code) << " \\\n"
+        << "  --block path=" << ShellQuote(disk) << ",rw=true \\\n"
+        << "  --block path=" << ShellQuote(iso) << ",ro=true \\\n"
+        << "  --gpu backend=2d,width=" << input.vmConfig.displayWidth << ",height=" << input.vmConfig.displayHeight;
     if (input.vmConfig.enableNetworking) {
-        oss << " \\\n  -netdev user,id=net0 -device virtio-net-pci,netdev=net0,romfile=";
+        oss << " \\\n  --net";
     }
+    oss << "\n# Note: Genuine Windows 11 ARM64 also requires Secure Boot NVRAM + compliant TPM 2.0 device.";
     return oss.str();
 }
 
@@ -102,18 +104,17 @@ BootPreflightReport BootPreflightChecker::Evaluate(
         "arch=" + hw.cpuArchitecture + ", soc=" + hw.socName + ", cores=" + std::to_string(hw.cpuCoreCount),
         hw.isArm64 ? "" : "Native Windows 11 ARM64 virtualization requires an ARM64 Android host.");
 
-    // 2. Host RAM
-    const uint64_t ramGib = hw.totalRamBytes / kGiB;
+    // 2. Host RAM (account for firmware/GPU carveout on 8 GB class Android phones showing ~7.3 GiB)
+    const std::string ramStr = FormatGiB(hw.totalRamBytes) + " GiB usable";
     if (hw.totalRamBytes >= 8ULL * kGiB) {
-        addGate("host_ram", "Host RAM (>= 6 GiB min / 8 GiB rec)", GateStatus::PASS,
-                std::to_string(ramGib) + " GiB total", "");
+        addGate("host_ram", "Host RAM (>= 6 GiB min / 8 GB class rec)", GateStatus::PASS, ramStr, "");
     } else if (hw.totalRamBytes >= 6ULL * kGiB) {
-        addGate("host_ram", "Host RAM (>= 6 GiB min / 8 GiB rec)", GateStatus::WARN,
-                std::to_string(ramGib) + " GiB total (meets minimum, below 8 GiB recommended)",
-                "Close background apps before attempting VM launch.");
+        addGate("host_ram", "Host RAM (>= 6 GiB min / 8 GB class rec)", GateStatus::WARN,
+                ramStr + " (meets 6 GiB min; typical 8 GB phone after modem/GPU carveout)",
+                "Close background apps to maximize free RAM for guest VM.");
     } else {
-        addGate("host_ram", "Host RAM (>= 6 GiB min / 8 GiB rec)", GateStatus::FAIL,
-                std::to_string(ramGib) + " GiB total",
+        addGate("host_ram", "Host RAM (>= 6 GiB min / 8 GB class rec)", GateStatus::FAIL,
+                ramStr,
                 "Genuine Windows 11 ARM64 VM requires at least 6 GiB host RAM.");
     }
 
@@ -139,7 +140,7 @@ BootPreflightReport BootPreflightChecker::Evaluate(
                 "Device must expose Vulkan with graphics queue and VK_KHR_swapchain.");
     }
 
-    // 5. Virtualization Hypervisor Backend
+    // 5. Virtualization Hypervisor Backend (No QEMU)
     const VmBackendInfo* usable = nullptr;
     for (const auto& b : backends) {
         if (b.availability == BackendAvailability::AVAILABLE) {
@@ -148,30 +149,38 @@ BootPreflightReport BootPreflightChecker::Evaluate(
         }
     }
     if (usable) {
-        addGate("hypervisor", "Accessible ARM64 Hypervisor Backend", GateStatus::PASS,
+        addGate("hypervisor", "Accessible ARM64 Hypervisor (No QEMU)", GateStatus::PASS,
                 usable->name + " (" + ToString(usable->availability) + ")", "");
     } else {
-        addGate("hypervisor", "Accessible ARM64 Hypervisor Backend", GateStatus::BLOCKED,
-                "No runtime-accessible hypervisor backend available to this normal APK.",
-                "Stock Android blocks /dev/{kvm,gunyah,gzvm} via SELinux and restricts AVF @SystemApi permissions.");
+        addGate("hypervisor", "Accessible ARM64 Hypervisor (No QEMU)", GateStatus::BLOCKED,
+                "No runtime-accessible hypervisor (AVF/crosvm/Gunyah/KVM) available to this normal APK.",
+                "Windows NT kernel cannot run without a hypervisor; stock Android restricts AVF @SystemApi permissions and /dev/{kvm,gunyah,gzvm}.");
     }
 
-    // 6. Official Windows 11 ARM64 ISO
+    // 6. Official Windows 11 ARM64 ISO (read-only ISO-9660 + El Torito + PE32+ AArch64 check)
     if (input.vmConfig.isoPath.empty()) {
-        addGate("windows_iso", "Windows 11 ARM64 ISO", GateStatus::NOT_CONFIGURED,
+        addGate("windows_iso", "Windows 11 ARM64 ISO (Read-Only Check)", GateStatus::NOT_CONFIGURED,
                 "No ISO imported or downloaded yet.",
                 "Use 'Download Official ISO' (in-app Microsoft portal) or 'Import Windows ISO'.");
     } else {
         auto isoRes = IsoVerifier::InspectIsoFile(input.vmConfig.isoPath, input.computeIsoSha256);
+        auto bootRes = IsoBootAnalyzer::AnalyzeIsoFile(input.vmConfig.isoPath);
         if (!isoRes) {
-            addGate("windows_iso", "Windows 11 ARM64 ISO", GateStatus::FAIL,
+            addGate("windows_iso", "Windows 11 ARM64 ISO (Read-Only Check)", GateStatus::FAIL,
                     isoRes.Error().message, "Re-import or resume the official Windows 11 ARM64 ISO.");
+        } else if (bootRes.HasValue() && bootRes.Value().genuineArm64UefiIso) {
+            std::string ev = isoRes.Value().volumeId + " (" +
+                             std::to_string(isoRes.Value().fileSizeBytes / (1024ULL * 1024ULL)) +
+                             " MiB) • El Torito UEFI + PE32+ ARM64 BOOTAA64.EFI";
+            if (bootRes.Value().hasAuthenticodeTable) ev += " (signed)";
+            addGate("windows_iso", "Windows 11 ARM64 ISO (Read-Only Check)", GateStatus::PASS,
+                    ev, "Verify SHA-256 against Microsoft's published value.");
         } else if (isoRes.Value().likelyBootableWindowsMedia) {
-            addGate("windows_iso", "Windows 11 ARM64 ISO", GateStatus::PASS,
+            addGate("windows_iso", "Windows 11 ARM64 ISO (Read-Only Check)", GateStatus::PASS,
                     isoRes.Value().volumeId + " (" + std::to_string(isoRes.Value().fileSizeBytes / (1024ULL * 1024ULL)) + " MiB)",
-                    "Verify SHA-256 against Microsoft's published value.");
+                    "Run 'Analyze ISO Boot' for El Torito / BOOTAA64.EFI details.");
         } else {
-            addGate("windows_iso", "Windows 11 ARM64 ISO", GateStatus::WARN,
+            addGate("windows_iso", "Windows 11 ARM64 ISO (Read-Only Check)", GateStatus::WARN,
                     isoRes.Value().note,
                     "Confirm the selected image is an official unmodified Windows 11 ARM64 ISO.");
         }
@@ -181,7 +190,7 @@ BootPreflightReport BootPreflightChecker::Evaluate(
     if (input.vmConfig.diskImagePath.empty()) {
         addGate("virtual_disk", "Virtual Disk Image (>= 20 GiB GPT)", GateStatus::NOT_CONFIGURED,
                 "No virtual disk image created yet.",
-                "Tap 'Create GPT Disk' in the Boot Pre-Flight panel to create a sparse 32 GiB GPT image.");
+                "Tap 'Create GPT Disk' in Section 9 to create a sparse 32 GiB GPT image.");
     } else {
         auto diskRes = VirtualDiskManager::InspectDisk(input.vmConfig.diskImagePath);
         if (!diskRes) {
@@ -204,7 +213,7 @@ BootPreflightReport BootPreflightChecker::Evaluate(
     if (input.uefiCodePath.empty()) {
         addGate("uefi_firmware", "ARM64 UEFI Firmware (_FVH)", GateStatus::NOT_CONFIGURED,
                 "No legitimate ARM64 UEFI firmware (.fd) imported.",
-                "Import EDK2 AAVMF_CODE.fd / QEMU_EFI.fd (WinDroid ARM never bundles proprietary firmware).");
+                "Import EDK2 AAVMF_CODE.fd (WinDroid ARM never bundles proprietary firmware).");
     } else {
         auto fwRes = UefiFirmwareManager::InspectFirmwareFile(input.uefiCodePath, false);
         if (!fwRes) {
@@ -228,7 +237,7 @@ BootPreflightReport BootPreflightChecker::Evaluate(
     } else if (input.uefiVarsPath.empty()) {
         addGate("secure_boot", "Secure Boot Policy & NVRAM", GateStatus::NOT_CONFIGURED,
                 "Policy ON, but no per-VM UEFI NVRAM VARS image configured.",
-                "Import an official EDK2 Secure Boot VARS template (AAVMF_VARS.ms.fd).");
+                "Import a legitimate EDK2 Secure Boot VARS template (AAVMF_VARS.ms.fd).");
     } else {
         auto vRes = UefiFirmwareManager::InspectFirmwareFile(input.uefiVarsPath, false);
         const bool okVars = vRes.HasValue() && vRes.Value().hasFirmwareVolumeHeader && vRes.Value().headerChecksumValid;
@@ -248,7 +257,7 @@ BootPreflightReport BootPreflightChecker::Evaluate(
         addGate("tpm2", "TPM 2.0 Requirement",
                 tpm.accessibleTpmAvailable ? GateStatus::PASS : GateStatus::BLOCKED,
                 tpm.summary,
-                tpm.accessibleTpmAvailable ? "" : "Requires an accessible /dev/tpmrm0 or swtpm TPM 2.0 emulator socket inside a supported VMM.");
+                tpm.accessibleTpmAvailable ? "" : "Requires an accessible /dev/tpmrm0 or compliant vTPM exposed by AVF/crosvm.");
     }
 
     report.totalCount = static_cast<uint32_t>(report.gates.size());
@@ -267,11 +276,11 @@ BootPreflightReport BootPreflightChecker::Evaluate(
         : "BLOCKED_PLATFORM_OR_ASSETS";
     report.summary = report.readyForRealBootTest
         ? ("All " + std::to_string(report.passedCount) + "/" + std::to_string(report.totalCount) +
-           " genuine Windows 11 ARM64 boot prerequisites passed.")
+           " native Windows 11 ARM64 boot prerequisites passed (no QEMU).")
         : (std::to_string(report.passedCount) + "/" + std::to_string(report.totalCount) +
-           " boot gates passed. Genuine Windows 11 ARM64 cannot boot yet — resolve blocked/missing gates below.");
+           " boot gates passed. Genuine Windows 11 ARM64 requires native hypervisor + UEFI Secure Boot + TPM 2.0 (no bypass, no QEMU).");
     report.avfConfigJson = BuildAvfConfigJson(input);
-    report.qemuDiagnosticCommand = BuildQemuDiagnosticCommand(input);
+    report.crosvmNativeCommand = BuildCrosvmNativeCommand(input);
     return report;
 }
 
@@ -284,7 +293,7 @@ std::string BootPreflightChecker::ToJson(const BootPreflightReport& report) {
         << "\"overallVerdict\":" << json::Quote(report.overallVerdict) << ","
         << "\"summary\":" << json::Quote(report.summary) << ","
         << "\"avfConfigJson\":" << json::Quote(report.avfConfigJson) << ","
-        << "\"qemuDiagnosticCommand\":" << json::Quote(report.qemuDiagnosticCommand) << ","
+        << "\"crosvmNativeCommand\":" << json::Quote(report.crosvmNativeCommand) << ","
         << "\"gates\":[";
     for (size_t i = 0; i < report.gates.size(); ++i) {
         if (i > 0) oss << ",";

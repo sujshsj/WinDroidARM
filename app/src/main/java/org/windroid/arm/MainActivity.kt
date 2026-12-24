@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onClearLogs = viewModel::clearLogs,
                     onRunPreflight = viewModel::runBootPreflightTest,
+                    onAnalyzeIsoBoot = viewModel::analyzeIsoBootStructure,
                     onCreateGptDisk = viewModel::createSparseGptDisk,
                     onImportUefiCode = { uefiCodePicker.launch(arrayOf("*/*")) },
                     onImportUefiVars = { uefiVarsPicker.launch(arrayOf("*/*")) },

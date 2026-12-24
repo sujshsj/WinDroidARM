@@ -57,6 +57,7 @@ object LogExportManager {
         nativeLogs: String,
         appLogcat: String,
         preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
+        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null,
         appVersion: String = BuildConfig.VERSION_NAME,
         now: Date = Date()
     ): String {
@@ -126,6 +127,15 @@ object LogExportManager {
             sb.appendLine()
         }
 
+        if (isoBootAnalysis != null && isoBootAnalysis.error.isBlank()) {
+            sb.appendLine("[ISO BOOT STRUCTURE (READ-ONLY, NO BYPASS)]")
+            sb.appendLine("ElTorito=${isoBootAnalysis.hasElToritoBootRecord} CatalogValid=${isoBootAnalysis.bootCatalogValid} Uefi0xEF=${isoBootAnalysis.hasUefiBootEntry} UdfAVDP=${isoBootAnalysis.hasUdfAvdp}")
+            sb.appendLine("BOOTAA64.EFI=${isoBootAnalysis.foundEfiBootAa64} PE32+=${isoBootAnalysis.pe32PlusValid} Machine=0x${isoBootAnalysis.peMachine.toString(16)} Subsystem=${isoBootAnalysis.peSubsystem} Signed=${isoBootAnalysis.hasAuthenticodeTable} (${isoBootAnalysis.authenticodeSizeBytes} bytes)")
+            sb.appendLine("GenuineArm64UefiIso=${isoBootAnalysis.genuineArm64UefiIso} CanRunWithoutHypervisor=${isoBootAnalysis.canRunDirectlyWithoutHypervisor}")
+            sb.appendLine("Summary: ${isoBootAnalysis.summary}")
+            sb.appendLine()
+        }
+
         sb.appendLine("[VIRTUALIZATION BACKENDS]")
         report.backends.forEach { b ->
             sb.appendLine("- ${b.name} [${b.type}]: ${b.availability} (${b.capabilityStatus})")
@@ -161,21 +171,33 @@ object LogExportManager {
     fun captureAppLogcat(): String {
         val pid = Process.myPid().toString()
         return try {
-            val proc = ProcessBuilder("logcat", "-d", "-v", "threadtime", "--pid=$pid")
+            val proc = ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "500", "--pid=$pid")
                 .redirectErrorStream(true)
                 .start()
-            val finished = proc.waitFor(5, TimeUnit.SECONDS)
-            val lines = if (finished) {
-                proc.inputStream.bufferedReader().readLines()
-            } else {
+            val collector = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    proc.inputStream.bufferedReader().useLines { seq ->
+                        var count = 0
+                        for (line in seq) {
+                            if (count >= MAX_LOGCAT_LINES) break
+                            collector.appendLine(line)
+                            count++
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val finished = proc.waitFor(3, TimeUnit.SECONDS)
+            if (!finished) {
                 proc.destroyForcibly()
-                listOf("(logcat timed out after 5s)")
             }
-            if (lines.size > MAX_LOGCAT_LINES) {
-                listOf("... (truncated to last $MAX_LOGCAT_LINES lines) ...") + lines.takeLast(MAX_LOGCAT_LINES)
-            } else {
-                lines
-            }.joinToString("\n")
+            readerThread.join(500)
+            val text = collector.toString().trim()
+            when {
+                text.isNotEmpty() -> text
+                !finished -> "(logcat still restricted/timed out on Android ${android.os.Build.VERSION.RELEASE}; native ring-buffer logs above are complete)"
+                else -> "(no logcat lines emitted for PID $pid)"
+            }
         } catch (t: Throwable) {
             "(logcat unavailable without root/permission: ${t.javaClass.simpleName}: ${t.message})"
         }
@@ -189,7 +211,8 @@ object LogExportManager {
         graphicsStatus: String,
         isoStatus: IsoStatus,
         fallbackLogs: String,
-        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null
+        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
+        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null
     ): LogExportResult = withContext(Dispatchers.IO) {
         try {
             val nativeLogs = if (NativeBridge.isLoaded) NativeBridge.nativeGetRecentLogs(500) else fallbackLogs
@@ -202,7 +225,8 @@ object LogExportManager {
                 isoStatus = isoStatus,
                 nativeLogs = nativeLogs,
                 appLogcat = logcat,
-                preflight = preflight
+                preflight = preflight,
+                isoBootAnalysis = isoBootAnalysis
             )
             val dir = File(context.filesDir, LOGS_DIR).apply { mkdirs() }
             rotateOldLogs(dir)
@@ -230,9 +254,10 @@ object LogExportManager {
         graphicsStatus: String,
         isoStatus: IsoStatus,
         fallbackLogs: String,
-        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null
+        preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
+        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null
     ): LogExportResult = withContext(Dispatchers.IO) {
-        val cached = buildAndCacheExport(context, report, avfSummary, vmStateLabel, graphicsStatus, isoStatus, fallbackLogs, preflight)
+        val cached = buildAndCacheExport(context, report, avfSummary, vmStateLabel, graphicsStatus, isoStatus, fallbackLogs, preflight, isoBootAnalysis)
         if (!cached.ok || cached.cachedFile == null) return@withContext cached
         return@withContext try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->

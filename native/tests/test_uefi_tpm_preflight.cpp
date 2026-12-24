@@ -102,8 +102,8 @@ int main() {
     W_CHECK(!report.readyForRealBootTest);
     W_CHECK(report.overallVerdict == "BLOCKED_PLATFORM_OR_ASSETS");
     W_CHECK(report.avfConfigJson.find("\"num_vcpus\": 2") != std::string::npos);
-    W_CHECK(report.qemuDiagnosticCommand.find("qemu-system-aarch64") != std::string::npos);
-    W_CHECK(report.qemuDiagnosticCommand.find("tpm-tis-device") != std::string::npos);
+    W_CHECK(report.crosvmNativeCommand.find("crosvm run") != std::string::npos);
+    W_CHECK(report.crosvmNativeCommand.find("NO QEMU") != std::string::npos);
 
     // Disabling Secure Boot / TPM must fail those gates explicitly
     BootPreflightInput bypassAttempt = input;

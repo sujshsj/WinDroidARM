@@ -312,10 +312,59 @@ object NativeJsonParser {
             summary = o.optString("summary"),
             gates = gates,
             avfConfigJson = o.optString("avfConfigJson"),
-            qemuDiagnosticCommand = o.optString("qemuDiagnosticCommand")
+            crosvmNativeCommand = o.optString("crosvmNativeCommand")
+        )
+    }
+
+    fun parseIsoBootAnalysis(jsonStr: String): IsoBootAnalysisSnapshot {
+        val o = JSONObject(jsonStr)
+        if (o.has("error")) {
+            return IsoBootAnalysisSnapshot(error = o.optString("error"))
+        }
+        return IsoBootAnalysisSnapshot(
+            path = o.optString("path"),
+            hasElToritoBootRecord = o.optBoolean("hasElToritoBootRecord"),
+            bootCatalogLba = o.optLong("bootCatalogLba"),
+            bootCatalogValid = o.optBoolean("bootCatalogValid"),
+            hasUefiBootEntry = o.optBoolean("hasUefiBootEntry"),
+            bootImageLba = o.optLong("bootImageLba"),
+            hasUdfAvdp = o.optBoolean("hasUdfAvdp"),
+            foundEfiBootAa64 = o.optBoolean("foundEfiBootAa64"),
+            pe32PlusValid = o.optBoolean("pe32PlusValid"),
+            peMachine = o.optInt("peMachine"),
+            peSubsystem = o.optInt("peSubsystem"),
+            hasAuthenticodeTable = o.optBoolean("hasAuthenticodeTable"),
+            authenticodeSizeBytes = o.optLong("authenticodeSizeBytes"),
+            bootloaderSizeBytes = o.optLong("bootloaderSizeBytes"),
+            genuineArm64UefiIso = o.optBoolean("genuineArm64UefiIso"),
+            canRunDirectlyWithoutHypervisor = o.optBoolean("canRunDirectlyWithoutHypervisor", false),
+            summary = o.optString("summary"),
+            nativeRequirements = o.optJSONArray("nativeRequirements").toStringList()
         )
     }
 }
+
+data class IsoBootAnalysisSnapshot(
+    val path: String = "",
+    val hasElToritoBootRecord: Boolean = false,
+    val bootCatalogLba: Long = 0L,
+    val bootCatalogValid: Boolean = false,
+    val hasUefiBootEntry: Boolean = false,
+    val bootImageLba: Long = 0L,
+    val hasUdfAvdp: Boolean = false,
+    val foundEfiBootAa64: Boolean = false,
+    val pe32PlusValid: Boolean = false,
+    val peMachine: Int = 0,
+    val peSubsystem: Int = 0,
+    val hasAuthenticodeTable: Boolean = false,
+    val authenticodeSizeBytes: Long = 0L,
+    val bootloaderSizeBytes: Long = 0L,
+    val genuineArm64UefiIso: Boolean = false,
+    val canRunDirectlyWithoutHypervisor: Boolean = false,
+    val summary: String = "",
+    val nativeRequirements: List<String> = emptyList(),
+    val error: String = ""
+)
 
 data class VirtualDiskSnapshot(
     val path: String = "",
@@ -363,5 +412,5 @@ data class BootPreflightReportSnapshot(
     val summary: String = "Tap 'Run Boot Pre-Flight Test' to verify all 10 Windows 11 ARM64 boot gates.",
     val gates: List<PreflightGateSnapshot> = emptyList(),
     val avfConfigJson: String = "",
-    val qemuDiagnosticCommand: String = ""
+    val crosvmNativeCommand: String = ""
 )

@@ -13,8 +13,8 @@ android {
         applicationId = "org.windroid.arm"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0-m1"
+        versionCode = 4
+        versionName = "0.3.0-m2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

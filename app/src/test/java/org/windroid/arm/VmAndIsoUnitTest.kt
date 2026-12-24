@@ -160,11 +160,19 @@ class VmAndIsoUnitTest {
         assertTrue(fw.hasFirmwareVolumeHeader)
         assertTrue(fw.headerChecksumValid)
 
-        val pfJson = """{"readyForRealBootTest":false,"passedCount":4,"totalCount":10,"overallVerdict":"BLOCKED_PLATFORM_OR_ASSETS","summary":"4/10 passed","avfConfigJson":"{}","qemuDiagnosticCommand":"qemu-system-aarch64","gates":[{"id":"host_arch","title":"ARM64 Host","status":"PASS","evidence":"aarch64","remediation":""}]}"""
+        val pfJson = """{"readyForRealBootTest":false,"passedCount":4,"totalCount":10,"overallVerdict":"BLOCKED_PLATFORM_OR_ASSETS","summary":"4/10 passed","avfConfigJson":"{}","crosvmNativeCommand":"crosvm run","gates":[{"id":"host_arch","title":"ARM64 Host","status":"PASS","evidence":"aarch64","remediation":""}]}"""
         val pf = NativeJsonParser.parseBootPreflight(pfJson)
         assertFalse(pf.readyForRealBootTest)
         assertEquals(4, pf.passedCount)
         assertEquals(10, pf.totalCount)
         assertEquals("PASS", pf.gates[0].status)
+        assertEquals("crosvm run", pf.crosvmNativeCommand)
+
+        val isoBootJson = """{"path":"/iso/win11.iso","hasElToritoBootRecord":true,"bootCatalogValid":true,"hasUefiBootEntry":true,"hasUdfAvdp":true,"foundEfiBootAa64":true,"pe32PlusValid":true,"peMachine":43620,"peSubsystem":10,"hasAuthenticodeTable":true,"authenticodeSizeBytes":8192,"genuineArm64UefiIso":true,"canRunDirectlyWithoutHypervisor":false,"summary":"Verified","nativeRequirements":["AVF/crosvm"]}"""
+        val ib = NativeJsonParser.parseIsoBootAnalysis(isoBootJson)
+        assertTrue(ib.genuineArm64UefiIso)
+        assertTrue(ib.hasAuthenticodeTable)
+        assertFalse(ib.canRunDirectlyWithoutHypervisor)
+        assertEquals(0xAA64, ib.peMachine)
     }
 }

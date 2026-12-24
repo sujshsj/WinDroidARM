@@ -258,7 +258,7 @@ VmBackendInfo UserspaceArm64Backend::Probe(const HardwareInfo&) const {
     info.capabilityStatus = CapabilityStatus::UNKNOWN;
     info.reason = "No audited userspace VMM binary or licensed ARM64 UEFI/vTPM payload is bundled (pure emulation is excluded from faking readiness).";
     info.evidence = "WinDroid ARM avoids bundling untrusted prebuilt binaries or unlicensed firmware.";
-    info.missingPrerequisites.push_back("Audited open-source VMM engine (e.g., licensed crosvm/QEMU library build)");
+    info.missingPrerequisites.push_back("Audited open-source native hypervisor/VMM (e.g., Android AVF / crosvm Rust VMM — no QEMU)");
     info.missingPrerequisites.push_back("Legitimate ARM64 UEFI firmware + TPM 2.0 implementation");
     return info;
 }

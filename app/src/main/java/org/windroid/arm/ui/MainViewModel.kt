@@ -27,6 +27,7 @@ import org.windroid.arm.iso.WindowsIsoManager
 import org.windroid.arm.nativecore.BootPreflightReportSnapshot
 import org.windroid.arm.nativecore.CompatProfileEntry
 import org.windroid.arm.nativecore.FullDeviceReport
+import org.windroid.arm.nativecore.IsoBootAnalysisSnapshot
 import org.windroid.arm.nativecore.NativeBridge
 import org.windroid.arm.nativecore.NativeJsonParser
 import org.windroid.arm.nativecore.UefiFirmwareSnapshot
@@ -45,6 +46,7 @@ data class MainUiState(
     val report: FullDeviceReport = FullDeviceReport(),
     val compatProfiles: List<CompatProfileEntry> = emptyList(),
     val isoStatus: IsoStatus = IsoStatus(),
+    val isoBootAnalysis: IsoBootAnalysisSnapshot? = null,
     val virtualDisk: VirtualDiskSnapshot? = null,
     val uefiCode: UefiFirmwareSnapshot? = null,
     val uefiVars: UefiFirmwareSnapshot? = null,
@@ -406,7 +408,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 graphicsStatus = snap.graphicsStatus,
                 isoStatus = snap.isoStatus,
                 fallbackLogs = snap.logsText,
-                preflight = snap.bootPreflight
+                preflight = snap.bootPreflight,
+                isoBootAnalysis = snap.isoBootAnalysis
             )
             _uiState.update {
                 it.copy(
@@ -430,7 +433,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 graphicsStatus = snap.graphicsStatus,
                 isoStatus = snap.isoStatus,
                 fallbackLogs = snap.logsText,
-                preflight = snap.bootPreflight
+                preflight = snap.bootPreflight,
+                isoBootAnalysis = snap.isoBootAnalysis
             )
             _uiState.update {
                 it.copy(
@@ -459,7 +463,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isoStatus = snap.isoStatus,
                 nativeLogs = nativeLogs,
                 appLogcat = logcat,
-                preflight = snap.bootPreflight
+                preflight = snap.bootPreflight,
+                isoBootAnalysis = snap.isoBootAnalysis
             )
             _uiState.update {
                 it.copy(
@@ -540,6 +545,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLaunchSpecDialog(open: Boolean) = _uiState.update { it.copy(showLaunchSpecDialog = open) }
+
+    fun analyzeIsoBootStructure() {
+        val path = _uiState.value.isoStatus.filePath
+        if (path.isBlank() || !NativeBridge.isLoaded) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isPreparingAsset = true, statusBanner = "Inspecting ISO El Torito / UDF / PE32+ ARM64 headers (read-only)…") }
+            val raw = NativeBridge.nativeAnalyzeIsoBoot(path)
+            val parsed = runCatching { NativeJsonParser.parseIsoBootAnalysis(raw) }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    isPreparingAsset = false,
+                    isoBootAnalysis = parsed,
+                    statusBanner = parsed?.let { a -> if (a.error.isBlank()) a.summary else "ISO analysis error: ${a.error}" }
+                        ?: "Failed to parse ISO boot analysis."
+                )
+            }
+            runBootPreflightTest()
+        }
+    }
 
     fun setDownloadDialog(open: Boolean) = _uiState.update {
         it.copy(

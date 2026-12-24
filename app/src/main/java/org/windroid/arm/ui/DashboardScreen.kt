@@ -83,6 +83,7 @@ fun DashboardScreen(
     onCopyLogs: () -> Unit,
     onClearLogs: () -> Unit,
     onRunPreflight: () -> Unit,
+    onAnalyzeIsoBoot: () -> Unit,
     onCreateGptDisk: () -> Unit,
     onImportUefiCode: () -> Unit,
     onImportUefiVars: () -> Unit,
@@ -106,7 +107,7 @@ fun DashboardScreen(
                 title = {
                     Column {
                         Text("WinDroid ARM", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 20.sp)
-                        Text("Native ARM64 Windows 11 Hypervisor Host (0.2.0-m1)", color = MutedText, fontSize = 11.sp)
+                        Text("Native ARM64 Windows 11 Hypervisor Host (0.3.0-m2)", color = MutedText, fontSize = 11.sp)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0E1520)),
@@ -422,10 +423,29 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ActionBtn("Run Boot Pre-Flight Test", Icons.Default.PlayArrow, enabled = state.nativeLoaded && !state.isPreparingAsset, onClick = onRunPreflight)
+                        ActionBtn("Analyze ISO Boot (Read-Only)", Icons.Default.Search, enabled = state.nativeLoaded && !state.isPreparingAsset && state.isoStatus.filePath.isNotBlank() && state.isoStatus.state != IsoState.PAUSED, onClick = onAnalyzeIsoBoot)
                         ActionBtn("Create GPT Disk", Icons.Default.Storage, enabled = state.nativeLoaded && !state.isPreparingAsset, onClick = onCreateGptDisk)
                         ActionBtn("Import UEFI Code", Icons.Default.Memory, enabled = !state.isPreparingAsset, onClick = onImportUefiCode)
                         ActionBtn("Import NVRAM Vars", Icons.Default.Security, enabled = !state.isPreparingAsset, onClick = onImportUefiVars)
-                        ActionBtn("View Launch Spec", Icons.Default.Code, enabled = pf.avfConfigJson.isNotBlank(), onClick = onOpenLaunchSpec)
+                        ActionBtn("View AVF/crosvm Spec", Icons.Default.Code, enabled = pf.avfConfigJson.isNotBlank(), onClick = onOpenLaunchSpec)
+                    }
+                    state.isoBootAnalysis?.let { isoB ->
+                        if (isoB.error.isBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            InfoRow(
+                                "ISO Boot Structure",
+                                "ElTorito=${isoB.hasElToritoBootRecord} • UEFI(0xEF)=${isoB.hasUefiBootEntry} • UDF=${isoB.hasUdfAvdp}"
+                            )
+                            InfoRow(
+                                "BOOTAA64.EFI",
+                                if (isoB.foundEfiBootAa64) {
+                                    "PE32+ 0x${isoB.peMachine.toString(16).uppercase()} subsys=${isoB.peSubsystem} • Signed=${isoB.hasAuthenticodeTable}"
+                                } else {
+                                    "Not found inside El Torito image"
+                                }
+                            )
+                            Text(isoB.summary, color = MutedText, fontSize = 10.sp)
+                        }
                     }
                     if (state.isPreparingAsset) {
                         Spacer(Modifier.height(6.dp))
@@ -479,7 +499,7 @@ fun DashboardScreen(
     if (state.showLaunchSpecDialog) {
         LaunchSpecDialog(
             avfConfigJson = state.bootPreflight.avfConfigJson,
-            qemuCommand = state.bootPreflight.qemuDiagnosticCommand,
+            crosvmCommand = state.bootPreflight.crosvmNativeCommand,
             onCopy = onCopyText,
             onDismiss = onDismissLaunchSpec
         )
@@ -835,14 +855,14 @@ private fun CompatProfilesDialog(
 @Composable
 private fun LaunchSpecDialog(
     avfConfigJson: String,
-    qemuCommand: String,
+    crosvmCommand: String,
     onCopy: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardBg,
-        title = { Text("VM Launch Specs (Diagnostic)", color = Color.White, fontSize = 16.sp) },
+        title = { Text("Native AVF / crosvm Specs (No QEMU)", color = Color.White, fontSize = 16.sp) },
         text = {
             Column(
                 modifier = Modifier
@@ -851,7 +871,7 @@ private fun LaunchSpecDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "Generated strictly from your verified config. Use on a supported ARM64 Linux/AVF host with legitimate UEFI Secure Boot firmware and swtpm TPM 2.0.",
+                    "No QEMU is used. WinDroid ARM targets Android's native Rust VMM (crosvm / AVF) with legitimate ARM64 UEFI Secure Boot firmware and compliant TPM 2.0.",
                     color = MutedText,
                     fontSize = 11.sp
                 )
@@ -869,8 +889,8 @@ private fun LaunchSpecDialog(
                     Text(avfConfigJson, color = Color(0xFFB7C9DF), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("QEMU ARM64 UEFI + TPM 2.0", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onCopy("QEMU Command", qemuCommand) }) { Text("Copy Cmd", fontSize = 11.sp) }
+                    Text("Native crosvm Command", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onCopy("crosvm Command", crosvmCommand) }) { Text("Copy Cmd", fontSize = 11.sp) }
                 }
                 Box(
                     modifier = Modifier
@@ -879,7 +899,7 @@ private fun LaunchSpecDialog(
                         .padding(8.dp)
                         .horizontalScroll(rememberScrollState())
                 ) {
-                    Text(qemuCommand, color = Color(0xFFB7C9DF), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                    Text(crosvmCommand, color = Color(0xFFB7C9DF), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
                 }
             }
         },

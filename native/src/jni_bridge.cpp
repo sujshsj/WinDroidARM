@@ -1,6 +1,7 @@
 #include "windroid/jni_bridge.hpp"
 
 #include "windroid/boot_preflight.hpp"
+#include "windroid/iso_boot_analyzer.hpp"
 #include "windroid/iso_verifier.hpp"
 #include "windroid/json_util.hpp"
 #include "windroid/logger.hpp"
@@ -538,6 +539,15 @@ Java_org_windroid_arm_nativecore_NativeBridge_nativeEvaluateBootPreflight(
 
     auto report = windroid::BootPreflightChecker::Evaluate(hw, gpu, backends, input);
     return ToJString(env, windroid::BootPreflightChecker::ToJson(report));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeAnalyzeIsoBoot(JNIEnv* env, jobject, jstring path) {
+    auto res = windroid::IsoBootAnalyzer::AnalyzeIsoFile(FromJString(env, path));
+    if (!res) {
+        return ToJString(env, "{\"error\":" + windroid::json::Quote(res.Error().message) + "}");
+    }
+    return ToJString(env, windroid::IsoBootAnalyzer::ToJson(res.Value()));
 }
 
 } // extern "C"

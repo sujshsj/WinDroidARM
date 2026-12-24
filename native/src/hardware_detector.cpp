@@ -81,7 +81,12 @@ std::string HardwareDetector::InferChipsetVendor(const std::string& socName, con
         combined.find("snapdragon") != std::string::npos ||
         combined.find("qcom") != std::string::npos ||
         combined.find("sm8") != std::string::npos ||
-        combined.find("sm7") != std::string::npos) {
+        combined.find("sm7") != std::string::npos ||
+        combined.find("sm6") != std::string::npos ||
+        combined.find("sm4") != std::string::npos ||
+        combined.find("sdm") != std::string::npos ||
+        combined.find("qcm") != std::string::npos ||
+        combined.find("qcs") != std::string::npos) {
         return "Qualcomm";
     }
     if (combined.find("mediatek") != std::string::npos ||

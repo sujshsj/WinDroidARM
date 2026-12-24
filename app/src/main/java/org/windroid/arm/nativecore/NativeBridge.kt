@@ -96,4 +96,6 @@ object NativeBridge {
         displayW: Int,
         displayH: Int
     ): String
+
+    external fun nativeAnalyzeIsoBoot(path: String): String
 }

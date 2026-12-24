@@ -48,7 +48,7 @@ struct BootPreflightReport {
     std::string summary;
     std::vector<PreflightGate> gates;
     std::string avfConfigJson;
-    std::string qemuDiagnosticCommand;
+    std::string crosvmNativeCommand;
 };
 
 class BootPreflightChecker {
@@ -60,7 +60,7 @@ public:
         const BootPreflightInput& input);
 
     static std::string BuildAvfConfigJson(const BootPreflightInput& input);
-    static std::string BuildQemuDiagnosticCommand(const BootPreflightInput& input);
+    static std::string BuildCrosvmNativeCommand(const BootPreflightInput& input);
     static std::string ToJson(const BootPreflightReport& report);
 };
 

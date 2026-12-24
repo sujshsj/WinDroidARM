@@ -40,6 +40,12 @@ object AvfRuntimeProbe {
             null
         }
 
+        val hasVirtFeature = try {
+            context.packageManager.hasSystemFeature("android.software.virtualization_framework")
+        } catch (_: Throwable) {
+            false
+        }
+
         val service = try {
             context.getSystemService("virtualization")
         } catch (_: Throwable) {
@@ -49,11 +55,11 @@ object AvfRuntimeProbe {
         val summary = when {
             apiClass == null -> "AVF VirtualMachineManager class not exposed on this OS image."
             !hasManage || !hasCustom ->
-                "AVF API class detected, but normal APK lacks MANAGE_VIRTUAL_MACHINE / USE_CUSTOM_VIRTUAL_MACHINE."
+                "AVF API class detected (feature=$hasVirtFeature), but normal APK lacks MANAGE_VIRTUAL_MACHINE / USE_CUSTOM_VIRTUAL_MACHINE."
             service == null ->
-                "AVF permissions granted, but virtualization system service is unavailable."
+                "AVF permissions granted, but virtualization system service is unavailable (feature=$hasVirtFeature)."
             else ->
-                "AVF service reachable. Windows 11 ARM64 still requires legitimate UEFI Secure Boot + TPM 2.0 guest profile."
+                "AVF service reachable (feature=$hasVirtFeature). Windows 11 ARM64 still requires native UEFI Secure Boot + TPM 2.0 guest profile."
         }
 
         return AvfProbeResult(

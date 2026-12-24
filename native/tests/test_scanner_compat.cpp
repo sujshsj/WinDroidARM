@@ -19,6 +19,7 @@ int main() {
     W_CHECK(parsed.hardware.find("SM8650") != std::string::npos);
     W_CHECK(!parsed.cpuFeatures.empty());
     W_CHECK(HardwareDetector::InferChipsetVendor("SM8650", parsed.hardware) == "Qualcomm");
+    W_CHECK(HardwareDetector::InferChipsetVendor("SM6375", "") == "Qualcomm");
     W_CHECK(HardwareDetector::InferChipsetVendor("MT6989", "") == "MediaTek");
     W_CHECK(HardwareDetector::InferChipsetVendor("Google Tensor G4", "") == "Google");
     W_CHECK(HardwareDetector::InferChipsetVendor("Exynos 2400", "") == "Samsung");

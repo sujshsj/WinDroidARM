@@ -21,6 +21,7 @@ set(CORE_SOURCES
     src/vm_backends.cpp
     src/display_input.cpp
     src/iso_verifier.cpp
+    src/iso_boot_analyzer.cpp
     src/virtual_disk.cpp
     src/uefi_manager.cpp
     src/tpm_interface.cpp
@@ -55,6 +56,7 @@ if(WINDROID_BUILD_TESTS AND NOT ANDROID)
         test_scanner_compat
         test_vm_backends
         test_iso_verifier
+        test_iso_boot_analyzer
         test_display_input
         test_vulkan_m0
         test_virtual_disk
