@@ -1,0 +1,31 @@
+# Gradle & Android
+.gradle/
+build/
+app/build/
+native/build*/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+!debug.keystore
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.cxx/
+app/.cxx/
+
+# Native & temporary
+*.o
+*.so
+*.a
+compile_commands.json
+Testing/
+*.log
+*.iso
+*.img
+*.raw
+*.qcow2
+*.part
