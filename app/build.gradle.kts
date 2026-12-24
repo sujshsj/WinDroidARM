@@ -64,7 +64,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("../native/CMakeLists.txt")
-            version = "3.28.3"
+            version = providers.gradleProperty("windroidCmakeVersion").orElse("3.28.3").get()
         }
     }
 

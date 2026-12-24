@@ -27,20 +27,15 @@ jobs:
         with:
           gradle-version: "8.8"
 
-      - name: Set up Android SDK & NDK r27c
+      - name: Set up Android SDK, NDK r27c & CMake
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
-
-      - name: Check CMake version & write local.properties
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
-          CMAKE_BIN_DIR=$(dirname "$(which cmake)")
-          echo "cmake.dir=$(dirname "$CMAKE_BIN_DIR")" >> local.properties
-          cmake --version
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
 
       - name: Run unit tests & build release APK
-        run: gradle --no-daemon testDebugUnitTest assembleRelease
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          gradle --no-daemon -PwindroidCmakeVersion=3.22.1 testDebugUnitTest assembleRelease
 
       - name: Prepare release asset & SHA-256
         run: |
