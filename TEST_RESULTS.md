@@ -53,16 +53,17 @@ Includes `VirtualDisk`/`UefiFirmware`/`BootPreflight` (AVF/`crosvm` spec) JSON p
 
 ## Physical Android Device Tests (Xiaomi `25057RN09I` — `SM6375`, Android 16 / API 36)
 
-Verified from user's exported diagnostic report on `v0.2.0-m1` (`2026-12-24T06:55:59Z`, kernel `6.1.157-android14-11-g78a0a76cd7b7-ab15497637`):
+Verified across user-exported diagnostic reports on **`v0.2.0-m1`** (`2026-12-24T06:55:59Z`) and **`v0.3.0-m2`** (`2026-12-24T07:07:05Z`, kernel `6.1.157-android14-11-g78a0a76cd7b7-ab15497637`):
 
-- APK install & launch (`arm64-v8a`, `libwindroid_jni.so` JNI load): **PASS**
-- On-device hardware scanner (`arch=arm64-v8a`, `soc=SM6375`, `cores=8`, `RAM=7,812,030,464` bytes / `7.3 GiB usable`, `Storage avail=54,199,455,744` / `50 GiB free`): **PASS** *(fixed `Unknown` SoC vendor -> `Qualcomm` in `v0.3.0-m2`)*
-- On-device dynamic Vulkan loader & GPU detection (`Adreno (TM) 619`, inst `1.4.0`, dev `1.3.128`, `maxImage2D=16384`, `ExtCount=93`, `graphicsQueue=true`, `swapchain=true`, `androidSurface=true`, `AHB=true`): **PASS**
-- **LEVEL 2 — On-device Vulkan `ANativeWindow` swapchain rendering (M0 surface)**: **PASS** (`FramesPresented=47`, **`Dropped=0`**, `AvgMs=32.319`, `P95Ms=33.9623`, **`MeasuredFps=30.9416`**, 3 clean `IDLE -> INITIALIZING -> ACTIVE -> STOPPING -> STOPPED` attach/detach cycles, clean surface detach)
-- **Official Microsoft Windows 11 ARM64 ISO auto-download**: **PASS** (`Windows11_Client_arm64_en-us_26300_9457.iso`, `CCCOMA_A64FRE_EN-US_DV9`, `8,528,523,264` bytes / `8133 MiB`; `READY_UNVERIFIED` pending SHA-256 check)
-- On-device AVF/hypervisor permission probe: **PASS** (`/dev/kvm=false(errno=2)`, `/dev/gunyah=false(errno=2)`, `/dev/gzvm=false(errno=2)`, `vmSupported=false`, `AVF APEX=true`, `managePerm=false`, `customPerm=false`)
-- Boot Pre-Flight evaluation (`v0.2.0-m1`): `BLOCKED_PLATFORM_OR_ASSETS (4/10 PASS)` — ARM64, Storage, Vulkan M0, ISO passed; RAM warned; Disk/UEFI/VARS not configured; Hypervisor & TPM 2.0 `BLOCKED`
-- Android 16 logcat dump inside export: timed out after 5s on `v0.2.0-m1` *(fixed in `v0.3.0-m2` with `-t 500`, concurrent daemon reader, and 3s wait)*
-- `v0.3.0-m2` read-only `IsoBootAnalyzer` on real `26300.9457` ISO: **PENDING** (install `v0.3.0-m2` and tap `Analyze ISO Boot (Read-Only)`)
-- VM launch / Windows 11 installer boot / Windows 11 desktop boot: **BLOCKED / NOT TESTED**
+- APK install & launch (`arm64-v8a`, `libwindroid_jni.so` JNI load): **PASS** (`v0.3.0-m2`, PID `26078`, zero crashes/ANRs)
+- On-device hardware scanner (`arch=arm64-v8a`, `soc=SM6375 (Qualcomm)`, `cores=8`, `RAM=7.3 GiB usable` / `7,812,030,464` B, `Storage avail=50 GiB` / `54,171,996,160` B): **PASS** *(Qualcomm vendor & decimal GiB RAM fixes verified on real device in `v0.3.0-m2`)*
+- On-device dynamic Vulkan loader & GPU detection (`Adreno (TM) 619`, inst `1.4.0`, dev `1.3.128`, `maxImage2D=16384`, `ExtCount=93`, `graphicsQueue=true`, `swapchain=true`, `androidSurface=true`, `AHB=true`, `/vendor/lib64/hw/vulkan.adreno.so` driver **`0762.40`**, shader compiler `E031.45.02.26`, build date `07/16/25`): **PASS**
+- **LEVEL 2 — On-device Vulkan `ANativeWindow` swapchain rendering (M0 surface)**: **PASS** (`v0.2.0-m1`: `FramesPresented=47`, **`Dropped=0`**, `AvgMs=32.319`, `P95Ms=33.9623`, **`MeasuredFps=30.9416`**, 3 clean attach/detach cycles)
+- **Official Microsoft Windows 11 ARM64 ISO auto-download**: **PASS** (`Windows11_Client_arm64_en-us_26300_9457.iso`, `CCCOMA_A64FRE_EN-US_DV9`, `8,528,523,264` bytes / `8133 MiB`)
+- **Read-only `IsoBootAnalyzer` on real Windows 11 `26300.9457` ISO (`v0.3.0-m2` Gate 6)**: **PASS** — `El Torito UEFI + PE32+ ARM64 BOOTAA64.EFI (signed)` (verified zero modification, zero bypass)
+- On-device AVF/hypervisor permission & feature probe (`v0.3.0-m2`): **PASS** — `/dev/{kvm,gunyah,gzvm}` absent (`errno=2`), `vmSupported=false`, `AVF APEX=true`, **`android.software.virtualization_framework` `feature=false`**, `managePerm=false`, `customPerm=false`
+- Boot Pre-Flight evaluation (`v0.3.0-m2`): `BLOCKED_PLATFORM_OR_ASSETS (4/10 PASS)` — ARM64, Storage, Vulkan M0, ISO (Read-Only Check) passed; RAM warned (`7.3 GiB usable`); Disk/UEFI/VARS not configured; Hypervisor (No QEMU) & TPM 2.0 `BLOCKED`
+- **Android 16 non-root PID logcat capture (`v0.3.0-m2`)**: **PASS** (zero timeout, full PID `26078` threadtime logcat captured including `AdrenoVK-0` driver metadata)
+- ISO full SHA-256 verification completion: `VERIFYING` in progress during export *(wait for completion on 8.53 GB file to record final SHA-256)*
+- VM launch / Windows 11 installer boot / Windows 11 desktop boot: **BLOCKED / NOT TESTED** (platform lacks AVF feature, permissions, `/dev/{kvm,gunyah,gzvm}`, and TPM 2.0)
 - Guest display, keyboard, mouse, touch, audio, networking: **NOT TESTED**
