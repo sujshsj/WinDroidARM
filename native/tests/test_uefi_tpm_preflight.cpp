@@ -118,5 +118,44 @@ int main() {
     }
     W_CHECK(sbFailed && tpmFailed);
 
+    // 5. Legitimate UEFI firmware catalog (none bundled in APK, SPDX licenses present)
+    auto uefiCat = UefiFirmwareManager::GetLegitimateCatalog();
+    W_CHECK(uefiCat.size() >= 4);
+    for (const auto& entry : uefiCat) {
+        W_CHECK(!entry.bundledInApk);
+        W_CHECK(!entry.license.empty());
+        W_CHECK(!entry.sourceUrl.empty());
+    }
+    W_CHECK(UefiFirmwareManager::CatalogToJson().find("BSD-2-Clause-Patent") != std::string::npos);
+
+    // 6. Software TPM 2.0 research catalog & TPM2 header framing validator
+    auto tpmCat = TpmProbe::GetSoftwareTpmCatalog();
+    W_CHECK(tpmCat.size() >= 4);
+    for (const auto& spec : tpmCat) {
+        W_CHECK(!spec.usableOnStockAndroidApk);
+        W_CHECK(spec.status == "NOT_IMPLEMENTED" || spec.status == "NOT_AVAILABLE");
+    }
+    W_CHECK(TpmProbe::CatalogToJson().find("BSD-3-Clause") != std::string::npos);
+
+    // Valid TPM2_GetCapability command header (10-byte minimal frame: tag=0x8001, size=10, code=0x0000017A)
+    const uint8_t validTpmCmd[10] = {0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x7A};
+    auto tpmHdrOk = TpmProbe::ParseAndValidateCommandHeader(validTpmCmd, sizeof(validTpmCmd));
+    W_CHECK(tpmHdrOk.valid);
+    W_CHECK(tpmHdrOk.tag == 0x8001u);
+    W_CHECK(tpmHdrOk.commandSize == 10u);
+    W_CHECK(tpmHdrOk.commandCode == 0x17Au);
+
+    // Reject bad tag & truncated frame
+    const uint8_t badTagCmd[10] = {0x00, 0xC1, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x7A};
+    W_CHECK(!TpmProbe::ParseAndValidateCommandHeader(badTagCmd, sizeof(badTagCmd)).valid);
+    W_CHECK(!TpmProbe::ParseAndValidateCommandHeader(validTpmCmd, 6).valid);
+
+    // UnavailableSwtpmBackend honesty
+    UnavailableSwtpmBackend swtpm("/tmp/nonexistent_swtpm.sock");
+    W_CHECK(!swtpm.IsImplemented());
+    W_CHECK(swtpm.Start("/tmp").code == ErrorCode::NOT_IMPLEMENTED);
+    std::vector<uint8_t> cmdVec(validTpmCmd, validTpmCmd + sizeof(validTpmCmd));
+    W_CHECK(swtpm.SendCommand(cmdVec).Error().code == ErrorCode::NOT_IMPLEMENTED);
+
     return wtest::Summary("test_uefi_tpm_preflight");
 }

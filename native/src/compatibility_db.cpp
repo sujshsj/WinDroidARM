@@ -22,8 +22,20 @@ CompatibilityDatabase::CompatibilityDatabase()
     : profiles_{
         // Profiles represent documented chipset families only — never falsely claiming Windows boot verification.
         {
-            "qualcomm-snapdragon-8gen-avf",
-            "Qualcomm Snapdragon",
+            "qualcomm-snapdragon-elite-sm8750",
+            "Qualcomm Snapdragon 8 Elite",
+            "sm8750",
+            "Adreno 830",
+            "Qualcomm Gunyah / AVF",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Snapdragon 8 Elite family; Gunyah/AVF exposure varies by OEM firmware.",
+            "Runtime check determines actual AVF feature/permission exposure; Windows 11 ARM64 boot is untested."
+        },
+        {
+            "qualcomm-snapdragon-8gen3-avf",
+            "Qualcomm Snapdragon 8 Gen 3",
             "sm8650",
             "Adreno 750",
             "Qualcomm Gunyah / AVF",
@@ -34,28 +46,64 @@ CompatibilityDatabase::CompatibilityDatabase()
             "Direct /dev/gunyah is restricted by SELinux on retail Android; AVF permissions + UEFI/TPM 2.0 are required for Windows 11."
         },
         {
-            "qualcomm-snapdragon-elite-sm8750",
-            "Qualcomm Snapdragon",
-            "sm8750",
-            "Adreno 830",
-            "Qualcomm Gunyah / AVF",
+            "qualcomm-snapdragon-8gen2-sm8550",
+            "Qualcomm Snapdragon 8 Gen 2",
+            "sm8550",
+            "Adreno 740",
+            "Qualcomm Gunyah / AVF (OEM dependent)",
             CapabilityStatus::DETECTED,
             false,
             false,
-            "Snapdragon 8 Elite family; Gunyah/AVF support varies by OEM firmware.",
-            "Runtime check determines actual AVF exposure; Windows 11 ARM64 boot is untested in this build."
+            "Common flagship ARM64 SoC (Galaxy S23, OnePlus 11, Xiaomi 13 series); AVF/pKVM varies by kernel & OEM policy.",
+            "Requires runtime verification of android.software.virtualization_framework and permissions."
+        },
+        {
+            "qualcomm-snapdragon-8gen1-sm8450",
+            "Qualcomm Snapdragon 8 Gen 1",
+            "sm8450",
+            "Adreno 730",
+            "Qualcomm Gunyah (OEM dependent)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Android 12-era ARM64 SoC; stock retail builds typically restrict hypervisor access.",
+            "Untested; never assume hypervisor availability without live probe."
+        },
+        {
+            "qualcomm-snapdragon-7pgen3-sm7675",
+            "Qualcomm Snapdragon 7+ Gen 3",
+            "sm7675",
+            "Adreno 732",
+            "Qualcomm Gunyah / AVF (OEM dependent)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Upper-midrange ARM64 SoC; AVF availability depends on OEM GKI build and Android version.",
+            "Runtime probe required for actual AVF feature flag and node permissions."
+        },
+        {
+            "qualcomm-snapdragon-7sgen2-sm7435",
+            "Qualcomm Snapdragon 7s Gen 2",
+            "sm7435",
+            "Adreno 710",
+            "AVF / Gunyah (unlikely on stock)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Midrange ARM64 SoC; Vulkan host rendering expected, AVF generally disabled on stock OEM firmware.",
+            "Verify feature flag and /dev/{kvm,gunyah,gzvm} at runtime."
         },
         {
             "qualcomm-snapdragon-695-sm6375",
             "Qualcomm Snapdragon 695 / 6s Gen 3",
             "sm6375",
             "Adreno (TM) 619",
-            "Qualcomm Gunyah / AVF (OEM dependent)",
-            CapabilityStatus::DETECTED,
+            "AVF unavailable on tested Xiaomi 25057RN09I",
+            CapabilityStatus::HARDWARE_CAPABLE,
             false,
             false,
-            "Real device user log (Dec 2026): aarch64, SM6375, 8 cores, Adreno (TM) 619, Vulkan API 1.3.128 detected.",
-            "Export full diagnostic log to inspect RAM, storage, /dev/gunyah errno, and AVF permissions before assuming VM eligibility."
+            "Verified real device (Xiaomi 25057RN09I, Android 16 / API 36, v0.3.0-m2): Level 2 M0 Vulkan PASSED (driver 0762.40, 47 frames, 0 dropped, 30.94 FPS); official Windows 11 26300.9457 ISO read-only check PASSED (signed BOOTAA64.EFI).",
+            "Windows VM boot halted on stock Xiaomi SM6375: android.software.virtualization_framework feature=false, /dev/{kvm,gunyah,gzvm} absent (errno=2), AVF perms false, TPM 2.0 absent."
         },
         {
             "qualcomm-snapdragon-generic",
@@ -70,8 +118,20 @@ CompatibilityDatabase::CompatibilityDatabase()
             "Do not assume hypervisor access from chipset name alone; inspect runtime probes."
         },
         {
-            "mediatek-dimensity-9300-9400",
-            "MediaTek Dimensity",
+            "mediatek-dimensity-9400-mt6991",
+            "MediaTek Dimensity 9400",
+            "mt6991",
+            "Immortalis-G925",
+            "MediaTek GenieZone / AVF",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Flagship ARMv9.2 SoC; OEM firmware determines AVF/pKVM availability.",
+            "Windows 11 ARM64 boot untested; normal APKs lack direct /dev/gzvm access."
+        },
+        {
+            "mediatek-dimensity-9300-mt6989",
+            "MediaTek Dimensity 9300",
             "mt6989",
             "Immortalis-G720",
             "MediaTek GenieZone / AVF",
@@ -80,6 +140,30 @@ CompatibilityDatabase::CompatibilityDatabase()
             false,
             "crosvm GenieZone backend exists upstream in AOSP; OEM firmware enablement varies.",
             "Direct /dev/gzvm is blocked for untrusted_app APKs on stock builds."
+        },
+        {
+            "mediatek-dimensity-9200-mt6985",
+            "MediaTek Dimensity 9200",
+            "mt6985",
+            "Immortalis-G715",
+            "MediaTek GenieZone / AVF",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Flagship Dimensity family; runtime scan required for AVF feature status.",
+            "No verified Windows 11 ARM64 boot test."
+        },
+        {
+            "mediatek-dimensity-8300-mt6897",
+            "MediaTek Dimensity 8300",
+            "mt6897",
+            "Mali-G615",
+            "MediaTek GenieZone (OEM dependent)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Upper-midrange MediaTek ARM64 SoC; AVF exposure varies by OEM ROM.",
+            "Runtime check governs status; Windows 11 boot untested."
         },
         {
             "mediatek-dimensity-generic",
@@ -94,6 +178,18 @@ CompatibilityDatabase::CompatibilityDatabase()
             "Runtime permission and firmware probes govern capability status."
         },
         {
+            "google-tensor-pixel-9-pkvm",
+            "Google Pixel 9 (Tensor G4)",
+            "pixel 9",
+            "Mali-G715",
+            "pKVM / AVF",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Pixel 9 family ships AVF + pKVM on Android 14-16 (CDD §9.17); target for verifying android.software.virtualization_framework feature=true.",
+            "Normal APKs still lack @SystemApi permissions and stock AVF lacks Windows Secure Boot UEFI + TPM 2.0 profile."
+        },
+        {
             "google-tensor-g3-g4-pkvm",
             "Google Tensor",
             "tensor",
@@ -106,6 +202,30 @@ CompatibilityDatabase::CompatibilityDatabase()
             "MANAGE_VIRTUAL_MACHINE and custom UEFI+TPM 2.0 guest stack remain prerequisites for Windows 11."
         },
         {
+            "samsung-exynos-2500-s5e9955",
+            "Samsung Exynos 2500",
+            "s5e9955",
+            "Xclipse 950",
+            "AVF / pKVM (OEM dependent)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Exynos flagship profile; AVF availability depends on One UI kernel/APEX configuration.",
+            "No verified retail APK Windows 11 ARM64 boot evidence."
+        },
+        {
+            "samsung-exynos-2400-s5e9945",
+            "Samsung Exynos 2400",
+            "s5e9945",
+            "Xclipse 940",
+            "AVF / pKVM (OEM dependent)",
+            CapabilityStatus::DETECTED,
+            false,
+            false,
+            "Samsung Galaxy S24 Exynos family; Vulkan host expected, AVF depends on One UI build.",
+            "Runtime check required; Windows 11 boot untested."
+        },
+        {
             "samsung-exynos-xclipse",
             "Samsung Exynos",
             "exynos",
@@ -114,7 +234,7 @@ CompatibilityDatabase::CompatibilityDatabase()
             CapabilityStatus::DETECTED,
             false,
             false,
-            "Exynos/Xclipse ARM64 profile; AVF support depends on One UI kernel/APEX build.",
+            "Generic Exynos/Xclipse ARM64 profile; AVF support depends on One UI kernel/APEX build.",
             "No verified retail APK Windows 11 ARM64 boot evidence."
         },
     } {}

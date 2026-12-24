@@ -550,5 +550,30 @@ Java_org_windroid_arm_nativecore_NativeBridge_nativeAnalyzeIsoBoot(JNIEnv* env, 
     return ToJString(env, windroid::IsoBootAnalyzer::ToJson(res.Value()));
 }
 
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeValidateVirtualDisk(JNIEnv* env, jobject, jstring path) {
+    auto res = windroid::VirtualDiskManager::ValidateGptDisk(FromJString(env, path));
+    if (!res) {
+        return ToJString(env, "{\"error\":" + windroid::json::Quote(res.Error().message) + "}");
+    }
+    return ToJString(env, windroid::VirtualDiskManager::ValidationToJson(res.Value()));
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeGetUefiFirmwareCatalogJson(JNIEnv* env, jobject) {
+    return ToJString(env, windroid::UefiFirmwareManager::CatalogToJson());
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeGetSoftwareTpmCatalogJson(JNIEnv* env, jobject) {
+    return ToJString(env, windroid::TpmProbe::CatalogToJson());
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_windroid_arm_nativecore_NativeBridge_nativeGetVmmCapabilitiesJson(JNIEnv* env, jobject) {
+    auto& engine = Engine();
+    return ToJString(env, engine.Backends().DescribeAllCapabilitiesToJson(engine.LastHardwareInfo()));
+}
+
 } // extern "C"
 #endif

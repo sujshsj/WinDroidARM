@@ -181,4 +181,76 @@ std::string UefiFirmwareManager::ToJson(const UefiFirmwareInfo& info) {
     return oss.str();
 }
 
+std::vector<UefiFirmwareCatalogEntry> UefiFirmwareManager::GetLegitimateCatalog() {
+    return {
+        {
+            "edk2-armvirt-code-sb",
+            "TianoCore EDK2 ArmVirtQemu (Secure Boot CODE)",
+            "CODE",
+            "BSD-2-Clause-Patent",
+            "https://github.com/tianocore/edk2",
+            true,
+            true,
+            false,
+            "Open-source ARM64 UEFI firmware volume (64 MiB typical; _FVH at 0x1000). Import legally from distribution package (e.g., AAVMF_CODE.ms.fd); never bundled in APK."
+        },
+        {
+            "edk2-armvirt-vars-ms",
+            "EDK2 ArmVirt Secure Boot NVRAM Template (VARS)",
+            "VARS_TEMPLATE",
+            "BSD-2-Clause-Patent + Microsoft public Secure Boot CA objects",
+            "https://github.com/microsoft/secureboot_objects",
+            true,
+            true,
+            false,
+            "Per-VM writable NVRAM template enrolled with public Microsoft UEFI CA certificates (incl. 2023 CA transition). WinDroid ARM clones per VM and preserves the source template."
+        },
+        {
+            "edk2-armvirt-cloudhv",
+            "TianoCore EDK2 ArmVirtCloudHv (AArch64)",
+            "CODE",
+            "BSD-2-Clause-Patent",
+            "https://github.com/tianocore/edk2",
+            true,
+            false,
+            false,
+            "PVH/ACPI-oriented EDK2 target relevant to future Rust VMM (crosvm / Cloud Hypervisor) integration research; Windows 11 ARM64 validation pending supported VMM."
+        },
+        {
+            "avf-pvmfw",
+            "Android AVF pVM Firmware (pvmfw)",
+            "AVF_PVMFW",
+            "Apache-2.0",
+            "https://android.googlesource.com/platform/packages/modules/Virtualization",
+            false,
+            false,
+            false,
+            "System-provided AVF protected VM firmware for Microdroid/Linux workloads only. Does not expose Microsoft Secure Boot UEFI Runtime Services for Windows 11."
+        }
+    };
+}
+
+std::string UefiFirmwareManager::CatalogToJson() {
+    auto list = GetLegitimateCatalog();
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (i > 0) oss << ",";
+        const auto& e = list[i];
+        oss << "{"
+            << "\"id\":" << json::Quote(e.id) << ","
+            << "\"name\":" << json::Quote(e.name) << ","
+            << "\"role\":" << json::Quote(e.role) << ","
+            << "\"license\":" << json::Quote(e.license) << ","
+            << "\"sourceUrl\":" << json::Quote(e.sourceUrl) << ","
+            << "\"supportsSecureBoot\":" << (e.supportsSecureBoot ? "true" : "false") << ","
+            << "\"windows11Compatible\":" << (e.windows11Compatible ? "true" : "false") << ","
+            << "\"bundledInApk\":" << (e.bundledInApk ? "true" : "false") << ","
+            << "\"notes\":" << json::Quote(e.notes)
+            << "}";
+    }
+    oss << "]";
+    return oss.str();
+}
+
 } // namespace windroid

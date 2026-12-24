@@ -40,6 +40,7 @@ data class IsoStatus(
     val publisherId: String = "",
     val hasIso9660: Boolean = false,
     val hasUdf: Boolean = false,
+    val verifiedAtUtc: String = "",
     val message: String = "No Windows 11 ARM64 ISO imported yet."
 )
 
@@ -53,22 +54,55 @@ class WindowsIsoManager(private val context: Context) {
     private val isoDir: File by lazy {
         File(context.getExternalFilesDir(null) ?: context.filesDir, "iso").apply { mkdirs() }
     }
+    private val stateStore: IsoDownloadStateStore by lazy { IsoDownloadStateStore(context) }
     private val pauseRequested = AtomicBoolean(false)
 
     fun isoDirectory(): File = isoDir
 
-    fun detectExistingIso(saved: PersistedIsoDownload? = null): IsoStatus {
+    fun detectExistingIso(
+        saved: PersistedIsoDownload? = null,
+        savedVerification: PersistedIsoVerification? = stateStore.loadVerification()
+    ): IsoStatus {
         val existing = isoDir.listFiles()?.firstOrNull { it.extension.equals("iso", ignoreCase = true) && it.length() > 0 }
         val partial = isoDir.listFiles()?.firstOrNull { it.name.endsWith(".iso.part") && it.length() > 0 }
         return when {
-            existing != null -> IsoStatus(
-                state = IsoState.READY_UNVERIFIED,
-                fileName = existing.name,
-                filePath = existing.absolutePath,
-                totalBytes = existing.length(),
-                downloadedBytes = existing.length(),
-                message = "Existing ISO detected. Run Verify ISO to inspect metadata and SHA-256."
-            )
+            existing != null -> {
+                if (savedVerification != null && savedVerification.matchesFile(existing.name, existing.length(), existing.lastModified())) {
+                    val restoredState = when (savedVerification.stateName) {
+                        IsoState.VERIFIED_MATCH.name -> IsoState.VERIFIED_MATCH
+                        IsoState.VERIFICATION_MISMATCH.name -> IsoState.VERIFICATION_MISMATCH
+                        else -> IsoState.READY_UNVERIFIED
+                    }
+                    IsoStatus(
+                        state = restoredState,
+                        fileName = existing.name,
+                        filePath = existing.absolutePath,
+                        totalBytes = existing.length(),
+                        downloadedBytes = existing.length(),
+                        sha256Hex = savedVerification.sha256Hex,
+                        expectedSha256 = savedVerification.expectedSha256,
+                        volumeId = savedVerification.volumeId,
+                        publisherId = savedVerification.publisherId,
+                        hasIso9660 = savedVerification.hasIso9660,
+                        hasUdf = savedVerification.hasUdf,
+                        verifiedAtUtc = savedVerification.verifiedAtUtc,
+                        message = when (restoredState) {
+                            IsoState.VERIFIED_MATCH -> "Restored verified ISO SHA-256 match (${savedVerification.verifiedAtUtc})."
+                            IsoState.VERIFICATION_MISMATCH -> "WARNING: Persisted SHA-256 mismatch! Re-verify or re-download."
+                            else -> "Restored computed SHA-256 (${savedVerification.verifiedAtUtc}). Enter Microsoft's hash to compare."
+                        }
+                    )
+                } else {
+                    IsoStatus(
+                        state = IsoState.READY_UNVERIFIED,
+                        fileName = existing.name,
+                        filePath = existing.absolutePath,
+                        totalBytes = existing.length(),
+                        downloadedBytes = existing.length(),
+                        message = "Existing ISO detected. Run Verify ISO to compute and save SHA-256."
+                    )
+                }
+            }
             partial != null -> IsoStatus(
                 state = IsoState.PAUSED,
                 fileName = partial.name.removeSuffix(".part"),
@@ -262,44 +296,75 @@ class WindowsIsoManager(private val context: Context) {
         pauseRequested.set(true)
     }
 
-    suspend fun verifyIso(filePath: String, expectedSha256: String): IsoStatus = withContext(Dispatchers.IO) {
+    suspend fun verifyIso(
+        filePath: String,
+        expectedSha256: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): IsoStatus = withContext(Dispatchers.IO) {
         val file = File(filePath)
         if (!file.exists() || file.length() == 0L) {
             return@withContext IsoStatus(state = IsoState.ERROR, message = "ISO file not found: $filePath")
+        }
+
+        val normalizedExpected = expectedSha256.trim().lowercase()
+        if (normalizedExpected.isNotEmpty() && !SHA256_HEX_REGEX.matches(normalizedExpected)) {
+            return@withContext IsoStatus(
+                state = IsoState.ERROR,
+                fileName = file.name,
+                filePath = file.absolutePath,
+                totalBytes = file.length(),
+                downloadedBytes = file.length(),
+                message = "Expected SHA-256 must be exactly 64 hexadecimal characters (0-9, a-f)."
+            )
         }
 
         var volumeId = ""
         var publisherId = ""
         var hasIso9660 = false
         var hasUdf = false
-        var shaHex = ""
 
+        // Fast ISO-9660/UDF metadata probe without blocking on SHA-256 inside JNI.
         if (NativeBridge.isLoaded) {
-            val raw = NativeBridge.nativeInspectIso(file.absolutePath, true)
+            val raw = NativeBridge.nativeInspectIso(file.absolutePath, false)
             val obj = runCatching { JSONObject(raw) }.getOrNull()
             if (obj != null && !obj.has("error")) {
                 volumeId = obj.optString("volumeId")
                 publisherId = obj.optString("publisherId")
                 hasIso9660 = obj.optBoolean("hasIso9660Signature")
                 hasUdf = obj.optBoolean("hasUdfSignature")
-                shaHex = obj.optString("sha256Hex")
             }
         }
-        if (shaHex.length != 64) {
-            shaHex = computeJvmSha256(file)
-        }
 
-        val normalizedExpected = expectedSha256.trim().lowercase()
+        // Stream SHA-256 in Kotlin so large 8+ GiB ISOs report live progress continuously.
+        val shaHex = computeJvmSha256(file, onProgress)
+        val nowUtc = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+
         val (state, msg) = when {
             normalizedExpected.isEmpty() ->
-                IsoState.READY_UNVERIFIED to "SHA-256 computed. Enter Microsoft's published hash to verify integrity."
-            normalizedExpected.length != 64 ->
-                IsoState.ERROR to "Expected SHA-256 must be 64 hexadecimal characters."
+                IsoState.READY_UNVERIFIED to "SHA-256 saved ($nowUtc). Enter Microsoft's published hash to verify integrity."
             shaHex.equals(normalizedExpected, ignoreCase = true) ->
-                IsoState.VERIFIED_MATCH to "SHA-256 matches the provided authoritative checksum."
+                IsoState.VERIFIED_MATCH to "SHA-256 matches the provided authoritative checksum (saved $nowUtc)."
             else ->
                 IsoState.VERIFICATION_MISMATCH to "SHA-256 mismatch! Do not use this ISO."
         }
+
+        stateStore.saveVerification(
+            PersistedIsoVerification(
+                fileName = file.name,
+                fileSizeBytes = file.length(),
+                fileLastModifiedMs = file.lastModified(),
+                sha256Hex = shaHex,
+                expectedSha256 = normalizedExpected,
+                stateName = state.name,
+                volumeId = volumeId,
+                publisherId = publisherId,
+                hasIso9660 = hasIso9660,
+                hasUdf = hasUdf,
+                verifiedAtUtc = nowUtc
+            )
+        )
 
         IsoStatus(
             state = state,
@@ -313,23 +378,35 @@ class WindowsIsoManager(private val context: Context) {
             publisherId = publisherId,
             hasIso9660 = hasIso9660,
             hasUdf = hasUdf,
+            verifiedAtUtc = nowUtc,
             message = msg
         )
     }
 
     fun deleteIso(filePath: String): Boolean = runCatching {
         val f = File(filePath)
-        if (f.canonicalPath.startsWith(isoDir.canonicalPath)) f.delete() else false
+        val ok = if (f.canonicalPath.startsWith(isoDir.canonicalPath)) f.delete() else false
+        if (ok) stateStore.clearVerification()
+        ok
     }.getOrDefault(false)
 
-    private fun computeJvmSha256(file: File): String {
+    private fun computeJvmSha256(file: File, onProgress: (Long, Long) -> Unit): String {
+        val total = file.length()
         val md = MessageDigest.getInstance("SHA-256")
+        var done = 0L
+        var lastReport = 0L
+        val reportInterval = 64L * 1024L * 1024L
         FileInputStream(file).use { fis ->
-            val buf = ByteArray(1024 * 1024)
+            val buf = ByteArray(2 * 1024 * 1024)
             while (true) {
                 val n = fis.read(buf)
                 if (n <= 0) break
                 md.update(buf, 0, n)
+                done += n
+                if (done - lastReport >= reportInterval || done == total) {
+                    lastReport = done
+                    onProgress(done, total)
+                }
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
@@ -346,5 +423,7 @@ class WindowsIsoManager(private val context: Context) {
         const val OFFICIAL_MICROSOFT_DOWNLOAD_PAGE = "https://www.microsoft.com/software-download/windows11arm64"
         const val MIN_ISO_SPACE_BYTES = 8L * 1024L * 1024L * 1024L
         const val MIN_IMPORT_FREE_BYTES = 6L * 1024L * 1024L * 1024L
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
+        fun isValidSha256Hex(value: String): Boolean = SHA256_HEX_REGEX.matches(value.trim().lowercase())
     }
 }

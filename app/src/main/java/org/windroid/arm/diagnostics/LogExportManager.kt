@@ -58,6 +58,7 @@ object LogExportManager {
         appLogcat: String,
         preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
         isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null,
+        gptValidation: org.windroid.arm.nativecore.GptValidationSnapshot? = null,
         appVersion: String = BuildConfig.VERSION_NAME,
         now: Date = Date()
     ): String {
@@ -136,6 +137,17 @@ object LogExportManager {
             sb.appendLine()
         }
 
+        if (gptValidation != null && gptValidation.summary.isNotBlank()) {
+            sb.appendLine("[GPT VIRTUAL DISK VALIDATION]")
+            sb.appendLine("AllChecksPassed=${gptValidation.allChecksPassed} Partitions=${gptValidation.partitionCount} GUID=${gptValidation.diskGuid}")
+            sb.appendLine("MBR=${gptValidation.protectiveMbrValid} PrimaryHdr=${gptValidation.primaryHeaderValid} BackupHdr=${gptValidation.backupHeaderValid} MirrorSym=${gptValidation.headerMirrorSymmetric}")
+            sb.appendLine("PrimaryCRC=${gptValidation.primaryEntriesCrcValid} BackupCRC=${gptValidation.backupEntriesCrcValid} ArraysMatch=${gptValidation.entryArraysMatch} NonOverlap=${gptValidation.partitionsNonOverlapping}")
+            sb.appendLine("ESP=${gptValidation.hasEfiSystemPartition} MSR=${gptValidation.hasMsReservedPartition} BasicData=${gptValidation.hasBasicDataPartition}")
+            sb.appendLine("Summary: ${gptValidation.summary}")
+            gptValidation.errors.forEach { sb.appendLine("  - $it") }
+            sb.appendLine()
+        }
+
         sb.appendLine("[VIRTUALIZATION BACKENDS]")
         report.backends.forEach { b ->
             sb.appendLine("- ${b.name} [${b.type}]: ${b.availability} (${b.capabilityStatus})")
@@ -150,6 +162,7 @@ object LogExportManager {
         sb.appendLine("State=${isoStatus.state} File=${isoStatus.fileName} Bytes=${isoStatus.downloadedBytes}/${isoStatus.totalBytes}")
         if (isoStatus.volumeId.isNotBlank()) sb.appendLine("Volume=${isoStatus.volumeId} Publisher=${isoStatus.publisherId}")
         if (isoStatus.sha256Hex.isNotBlank()) sb.appendLine("SHA256=${isoStatus.sha256Hex}")
+        if (isoStatus.verifiedAtUtc.isNotBlank()) sb.appendLine("VerifiedAtUtc=${isoStatus.verifiedAtUtc}")
         sb.appendLine("Message: ${redactSensitiveUrls(isoStatus.message)}")
         sb.appendLine()
 
@@ -212,7 +225,8 @@ object LogExportManager {
         isoStatus: IsoStatus,
         fallbackLogs: String,
         preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
-        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null
+        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null,
+        gptValidation: org.windroid.arm.nativecore.GptValidationSnapshot? = null
     ): LogExportResult = withContext(Dispatchers.IO) {
         try {
             val nativeLogs = if (NativeBridge.isLoaded) NativeBridge.nativeGetRecentLogs(500) else fallbackLogs
@@ -226,7 +240,8 @@ object LogExportManager {
                 nativeLogs = nativeLogs,
                 appLogcat = logcat,
                 preflight = preflight,
-                isoBootAnalysis = isoBootAnalysis
+                isoBootAnalysis = isoBootAnalysis,
+                gptValidation = gptValidation
             )
             val dir = File(context.filesDir, LOGS_DIR).apply { mkdirs() }
             rotateOldLogs(dir)
@@ -255,9 +270,10 @@ object LogExportManager {
         isoStatus: IsoStatus,
         fallbackLogs: String,
         preflight: org.windroid.arm.nativecore.BootPreflightReportSnapshot? = null,
-        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null
+        isoBootAnalysis: org.windroid.arm.nativecore.IsoBootAnalysisSnapshot? = null,
+        gptValidation: org.windroid.arm.nativecore.GptValidationSnapshot? = null
     ): LogExportResult = withContext(Dispatchers.IO) {
-        val cached = buildAndCacheExport(context, report, avfSummary, vmStateLabel, graphicsStatus, isoStatus, fallbackLogs, preflight, isoBootAnalysis)
+        val cached = buildAndCacheExport(context, report, avfSummary, vmStateLabel, graphicsStatus, isoStatus, fallbackLogs, preflight, isoBootAnalysis, gptValidation)
         if (!cached.ok || cached.cachedFile == null) return@withContext cached
         return@withContext try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->

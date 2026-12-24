@@ -85,10 +85,13 @@ fun DashboardScreen(
     onRunPreflight: () -> Unit,
     onAnalyzeIsoBoot: () -> Unit,
     onCreateGptDisk: () -> Unit,
+    onValidateGptDisk: () -> Unit,
     onImportUefiCode: () -> Unit,
     onImportUefiVars: () -> Unit,
     onOpenLaunchSpec: () -> Unit,
     onDismissLaunchSpec: () -> Unit,
+    onOpenCatalog: () -> Unit,
+    onDismissCatalog: () -> Unit,
     onCopyText: (String, String) -> Unit,
     onDismissDownload: () -> Unit,
     onDismissVerify: () -> Unit,
@@ -107,7 +110,7 @@ fun DashboardScreen(
                 title = {
                     Column {
                         Text("WinDroid ARM", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 20.sp)
-                        Text("Native ARM64 Windows 11 Hypervisor Host (0.3.0-m2)", color = MutedText, fontSize = 11.sp)
+                        Text("Native ARM64 Windows 11 Hypervisor Host (0.4.0-m3)", color = MutedText, fontSize = 11.sp)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0E1520)),
@@ -425,8 +428,10 @@ fun DashboardScreen(
                         ActionBtn("Run Boot Pre-Flight Test", Icons.Default.PlayArrow, enabled = state.nativeLoaded && !state.isPreparingAsset, onClick = onRunPreflight)
                         ActionBtn("Analyze ISO Boot (Read-Only)", Icons.Default.Search, enabled = state.nativeLoaded && !state.isPreparingAsset && state.isoStatus.filePath.isNotBlank() && state.isoStatus.state != IsoState.PAUSED, onClick = onAnalyzeIsoBoot)
                         ActionBtn("Create GPT Disk", Icons.Default.Storage, enabled = state.nativeLoaded && !state.isPreparingAsset, onClick = onCreateGptDisk)
+                        ActionBtn("Validate GPT Disk", Icons.AutoMirrored.Filled.FactCheck, enabled = state.nativeLoaded && !state.isPreparingAsset && state.virtualDisk != null, onClick = onValidateGptDisk)
                         ActionBtn("Import UEFI Code", Icons.Default.Memory, enabled = !state.isPreparingAsset, onClick = onImportUefiCode)
                         ActionBtn("Import NVRAM Vars", Icons.Default.Security, enabled = !state.isPreparingAsset, onClick = onImportUefiVars)
+                        ActionBtn("UEFI/TPM Licenses", Icons.Default.Info, enabled = state.uefiCatalog.isNotEmpty() || state.tpmCatalog.isNotEmpty(), onClick = onOpenCatalog)
                         ActionBtn("View AVF/crosvm Spec", Icons.Default.Code, enabled = pf.avfConfigJson.isNotBlank(), onClick = onOpenLaunchSpec)
                     }
                     state.isoBootAnalysis?.let { isoB ->
@@ -457,6 +462,18 @@ fun DashboardScreen(
                             InfoRow(
                                 "Virtual Disk",
                                 "${d.format} ${formatBytes(d.virtualSizeBytes)} (${formatBytes(d.allocatedBytes)} used, GPT=${d.hasValidGptHeader}, ESP=${d.hasEfiSystemPartition})"
+                            )
+                        }
+                    }
+                    state.gptValidation?.let { gv ->
+                        if (gv.summary.isNotBlank()) {
+                            InfoRow(
+                                "GPT Validation",
+                                if (gv.allChecksPassed) {
+                                    "PASS (${gv.partitionCount} parts, MBR/CRCs/Mirror/ESP/MSR/Data OK)"
+                                } else {
+                                    gv.summary
+                                }
                             )
                         }
                     }
@@ -502,6 +519,15 @@ fun DashboardScreen(
             crosvmCommand = state.bootPreflight.crosvmNativeCommand,
             onCopy = onCopyText,
             onDismiss = onDismissLaunchSpec
+        )
+    }
+
+    if (state.showCatalogDialog) {
+        CatalogLicensesDialog(
+            uefiCatalog = state.uefiCatalog,
+            tpmCatalog = state.tpmCatalog,
+            vmmCapabilities = state.vmmCapabilities,
+            onDismiss = onDismissCatalog
         )
     }
 
@@ -900,6 +926,61 @@ private fun LaunchSpecDialog(
                         .horizontalScroll(rememberScrollState())
                 ) {
                     Text(crosvmCommand, color = Color(0xFFB7C9DF), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun CatalogLicensesDialog(
+    uefiCatalog: List<org.windroid.arm.nativecore.CatalogEntrySnapshot>,
+    tpmCatalog: List<org.windroid.arm.nativecore.CatalogEntrySnapshot>,
+    vmmCapabilities: List<org.windroid.arm.nativecore.VmmCapabilitySnapshot>,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBg,
+        title = { Text("UEFI, TPM 2.0 & VMM Licenses", color = Color.White, fontSize = 16.sp) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("ARM64 UEFI Firmware Catalog (Not Bundled)", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                uefiCatalog.forEach { e ->
+                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                        Text("${e.name} [${e.roleOrStatus}]", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Text("License: ${e.license}", color = GoodGreen, fontSize = 10.sp)
+                        Text(e.notes, color = MutedText, fontSize = 10.sp)
+                    }
+                }
+                HorizontalDivider(color = CardBorder)
+                Text("Software TPM 2.0 Research Catalog", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                tpmCatalog.forEach { e ->
+                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(e.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            StatusChip(e.roleOrStatus)
+                        }
+                        Text("License: ${e.license}", color = GoodGreen, fontSize = 10.sp)
+                        Text(e.notes, color = MutedText, fontSize = 10.sp)
+                    }
+                }
+                HorizontalDivider(color = CardBorder)
+                Text("Modular VMM Backend Status", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                vmmCapabilities.forEach { v ->
+                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(v.backendId, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            StatusChip(v.vmmStatus)
+                        }
+                        Text(v.architectureNote, color = MutedText, fontSize = 10.sp)
+                    }
                 }
             }
         },

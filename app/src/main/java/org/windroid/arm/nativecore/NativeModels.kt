@@ -342,7 +342,113 @@ object NativeJsonParser {
             nativeRequirements = o.optJSONArray("nativeRequirements").toStringList()
         )
     }
+
+    fun parseGptValidation(jsonStr: String): GptValidationSnapshot {
+        val o = JSONObject(jsonStr)
+        if (o.has("error")) {
+            return GptValidationSnapshot(summary = o.optString("error"), errors = listOf(o.optString("error")))
+        }
+        return GptValidationSnapshot(
+            path = o.optString("path"),
+            fileExists = o.optBoolean("fileExists"),
+            isRawFormat = o.optBoolean("isRawFormat"),
+            protectiveMbrValid = o.optBoolean("protectiveMbrValid"),
+            primaryHeaderValid = o.optBoolean("primaryHeaderValid"),
+            backupHeaderValid = o.optBoolean("backupHeaderValid"),
+            headerMirrorSymmetric = o.optBoolean("headerMirrorSymmetric"),
+            primaryEntriesCrcValid = o.optBoolean("primaryEntriesCrcValid"),
+            backupEntriesCrcValid = o.optBoolean("backupEntriesCrcValid"),
+            entryArraysMatch = o.optBoolean("entryArraysMatch"),
+            usableLbaBoundsValid = o.optBoolean("usableLbaBoundsValid"),
+            partitionsNonOverlapping = o.optBoolean("partitionsNonOverlapping"),
+            hasEfiSystemPartition = o.optBoolean("hasEfiSystemPartition"),
+            hasMsReservedPartition = o.optBoolean("hasMsReservedPartition"),
+            hasBasicDataPartition = o.optBoolean("hasBasicDataPartition"),
+            allChecksPassed = o.optBoolean("allChecksPassed"),
+            virtualSizeBytes = o.optLong("virtualSizeBytes"),
+            allocatedBytes = o.optLong("allocatedBytes"),
+            partitionCount = o.optInt("partitionCount"),
+            diskGuid = o.optString("diskGuid"),
+            summary = o.optString("summary"),
+            errors = o.optJSONArray("errors").toStringList()
+        )
+    }
+
+    fun parseCatalogEntries(jsonStr: String): List<CatalogEntrySnapshot> {
+        val arr = JSONArray(jsonStr)
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            CatalogEntrySnapshot(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                license = o.optString("license"),
+                sourceUrl = o.optString("sourceUrl"),
+                roleOrStatus = o.optString("role", o.optString("status", "NOT_IMPLEMENTED")),
+                notes = o.optString("notes")
+            )
+        }
+    }
+
+    fun parseVmmCapabilities(jsonStr: String): List<VmmCapabilitySnapshot> {
+        val arr = JSONArray(jsonStr)
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            VmmCapabilitySnapshot(
+                backendId = o.optString("backendId"),
+                vmmStatus = o.optString("vmmStatus", "NOT_IMPLEMENTED"),
+                supportsUefiGop = o.optBoolean("supportsUefiGop"),
+                supportsSecureBootVars = o.optBoolean("supportsSecureBootVars"),
+                supportsAcpiTpm2Crb = o.optBoolean("supportsAcpiTpm2Crb"),
+                supportsVirtioGpu3dSigned = o.optBoolean("supportsVirtioGpu3dSigned"),
+                architectureNote = o.optString("architectureNote")
+            )
+        }
+    }
 }
+
+data class GptValidationSnapshot(
+    val path: String = "",
+    val fileExists: Boolean = false,
+    val isRawFormat: Boolean = false,
+    val protectiveMbrValid: Boolean = false,
+    val primaryHeaderValid: Boolean = false,
+    val backupHeaderValid: Boolean = false,
+    val headerMirrorSymmetric: Boolean = false,
+    val primaryEntriesCrcValid: Boolean = false,
+    val backupEntriesCrcValid: Boolean = false,
+    val entryArraysMatch: Boolean = false,
+    val usableLbaBoundsValid: Boolean = false,
+    val partitionsNonOverlapping: Boolean = false,
+    val hasEfiSystemPartition: Boolean = false,
+    val hasMsReservedPartition: Boolean = false,
+    val hasBasicDataPartition: Boolean = false,
+    val allChecksPassed: Boolean = false,
+    val virtualSizeBytes: Long = 0L,
+    val allocatedBytes: Long = 0L,
+    val partitionCount: Int = 0,
+    val diskGuid: String = "",
+    val summary: String = "",
+    val errors: List<String> = emptyList()
+)
+
+data class CatalogEntrySnapshot(
+    val id: String = "",
+    val name: String = "",
+    val license: String = "",
+    val sourceUrl: String = "",
+    val roleOrStatus: String = "",
+    val notes: String = ""
+)
+
+data class VmmCapabilitySnapshot(
+    val backendId: String = "",
+    val vmmStatus: String = "NOT_IMPLEMENTED",
+    val supportsUefiGop: Boolean = false,
+    val supportsSecureBootVars: Boolean = false,
+    val supportsAcpiTpm2Crb: Boolean = false,
+    val supportsVirtioGpu3dSigned: Boolean = false,
+    val architectureNote: String = ""
+)
 
 data class IsoBootAnalysisSnapshot(
     val path: String = "",

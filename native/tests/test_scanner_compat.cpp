@@ -38,7 +38,13 @@ int main() {
 
     // CompatibilityDatabase never overclaims Windows boot or 3D acceleration
     CompatibilityDatabase db;
-    W_CHECK(db.Profiles().size() >= 6);
+    W_CHECK(db.Profiles().size() >= 18);
+    for (const auto& p : db.Profiles()) {
+        W_CHECK(!p.windowsBootVerified);
+        W_CHECK(!p.gpuAccelVerified);
+        W_CHECK(p.documentedStatus != CapabilityStatus::WINDOWS_BOOT_TESTED);
+        W_CHECK(p.documentedStatus != CapabilityStatus::GPU_ACCELERATION_TESTED);
+    }
 
     HardwareInfo hw;
     hw.isArm64 = true;
@@ -62,12 +68,22 @@ int main() {
         BackendAvailability::NOT_AVAILABLE,
         BackendAvailability::NOT_AVAILABLE,
         BackendAvailability::NOT_IMPLEMENTED);
-    W_CHECK(rep.matchedProfileId == "qualcomm-snapdragon-8gen-avf");
+    W_CHECK(rep.matchedProfileId == "qualcomm-snapdragon-8gen3-avf");
     W_CHECK(rep.hostGraphicsStatus == CapabilityStatus::BACKEND_ACCESSIBLE);
     W_CHECK(rep.virtualizationStatus == CapabilityStatus::HARDWARE_CAPABLE);
     W_CHECK(rep.windowsBootStatus == CapabilityStatus::UNKNOWN);
     W_CHECK(rep.guestGpuAccelStatus == CapabilityStatus::UNKNOWN);
     W_CHECK(rep.recommendedBackend == BackendType::NONE);
+
+    // Additional device profile matching checks
+    HardwareInfo mt9400 = hw; mt9400.socName = "MT6991"; mt9400.hardware = "MediaTek";
+    W_CHECK(db.Evaluate(mt9400, gpu, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_IMPLEMENTED).matchedProfileId == "mediatek-dimensity-9400-mt6991");
+
+    HardwareInfo ex2400 = hw; ex2400.socName = "s5e9945"; ex2400.hardware = "Samsung";
+    W_CHECK(db.Evaluate(ex2400, gpu, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_IMPLEMENTED).matchedProfileId == "samsung-exynos-2400-s5e9945");
+
+    HardwareInfo pixel9 = hw; pixel9.socName = "Tensor G4"; pixel9.model = "Pixel 9";
+    W_CHECK(db.Evaluate(pixel9, gpu, BackendAvailability::HARDWARE_ONLY_NO_PERMISSION, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_AVAILABLE, BackendAvailability::NOT_IMPLEMENTED).matchedProfileId == "google-tensor-pixel-9-pkvm");
 
     // Dynamic evaluation for unknown new ARM64 SoC without hardcoded entry
     HardwareInfo customHw = hw;
@@ -99,7 +115,7 @@ int main() {
     W_CHECK(!x86Rep.meetsMinimumArm64);
     W_CHECK(!x86Rep.blockers.empty());
 
-    // Real-device SM6375 profile check (from user log: aarch64, SM6375, 8 cores, Adreno 619, Vulkan 1.3.128)
+    // Real-device SM6375 profile check (verified Xiaomi 25057RN09I, Android 16, v0.3.0-m2)
     HardwareInfo sm6375 = hw;
     sm6375.socName = "SM6375";
     sm6375.hardware = "Qualcomm";

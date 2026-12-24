@@ -175,4 +175,40 @@ class VmAndIsoUnitTest {
         assertFalse(ib.canRunDirectlyWithoutHypervisor)
         assertEquals(0xAA64, ib.peMachine)
     }
+
+    @Test
+    fun persistedIsoVerificationAndCatalogParsersWork() {
+        val sampleHash = "a".repeat(64)
+        assertTrue(org.windroid.arm.iso.WindowsIsoManager.isValidSha256Hex(sampleHash))
+        assertTrue(org.windroid.arm.iso.WindowsIsoManager.isValidSha256Hex(sampleHash.uppercase()))
+        assertFalse(org.windroid.arm.iso.WindowsIsoManager.isValidSha256Hex("zz" + "a".repeat(62)))
+        assertFalse(org.windroid.arm.iso.WindowsIsoManager.isValidSha256Hex("abcd"))
+
+        val v = org.windroid.arm.iso.PersistedIsoVerification(
+            fileName = "Win11_Arm64.iso",
+            fileSizeBytes = 8528523264L,
+            fileLastModifiedMs = 1700000000000L,
+            sha256Hex = sampleHash
+        )
+        assertTrue(v.matchesFile("Win11_Arm64.iso", 8528523264L, 1700000000000L))
+        assertFalse(v.matchesFile("Win11_Arm64.iso", 8528523265L, 1700000000000L))
+        assertFalse(v.matchesFile("Win11_Arm64.iso", 8528523264L, 1700000000001L))
+        assertFalse(v.matchesFile("other.iso", 8528523264L, 1700000000000L))
+
+        val gptJson = """{"path":"/d.img","fileExists":true,"isRawFormat":true,"protectiveMbrValid":true,"primaryHeaderValid":true,"backupHeaderValid":true,"headerMirrorSymmetric":true,"primaryEntriesCrcValid":true,"backupEntriesCrcValid":true,"entryArraysMatch":true,"usableLbaBoundsValid":true,"partitionsNonOverlapping":true,"hasEfiSystemPartition":true,"hasMsReservedPartition":true,"hasBasicDataPartition":true,"allChecksPassed":true,"partitionCount":3,"diskGuid":"TEST-GUID","summary":"PASS","errors":[]}"""
+        val gv = NativeJsonParser.parseGptValidation(gptJson)
+        assertTrue(gv.allChecksPassed)
+        assertEquals(3, gv.partitionCount)
+        assertEquals("TEST-GUID", gv.diskGuid)
+
+        val catJson = """[{"id":"edk2-armvirt-code-sb","name":"EDK2","license":"BSD-2-Clause-Patent","sourceUrl":"https://github.com/tianocore/edk2","role":"CODE","notes":"OK"}]"""
+        val cat = NativeJsonParser.parseCatalogEntries(catJson)
+        assertEquals(1, cat.size)
+        assertEquals("BSD-2-Clause-Patent", cat[0].license)
+
+        val vmmJson = """[{"backendId":"AVF_PKVM","vmmStatus":"NOT_IMPLEMENTED","supportsUefiGop":false,"supportsSecureBootVars":false,"supportsAcpiTpm2Crb":false,"supportsVirtioGpu3dSigned":false,"architectureNote":"Stub"}]"""
+        val vmm = NativeJsonParser.parseVmmCapabilities(vmmJson)
+        assertEquals(1, vmm.size)
+        assertEquals("NOT_IMPLEMENTED", vmm[0].vmmStatus)
+    }
 }

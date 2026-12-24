@@ -313,6 +313,11 @@ IVmBackend* BackendRegistry::SelectBestBackend(const HardwareInfo& hw, BackendTy
     return nullptr;
 }
 
+void BackendRegistry::RegisterBackend(std::unique_ptr<IVmBackend> backend) {
+    if (!backend) return;
+    backends_.push_back(std::move(backend));
+}
+
 std::string BackendRegistry::ProbeAllToJson(const HardwareInfo& hw) const {
     auto list = ProbeAll(hw);
     std::ostringstream oss;
@@ -322,6 +327,42 @@ std::string BackendRegistry::ProbeAllToJson(const HardwareInfo& hw) const {
         oss << VmBackendInfoToJson(list[i]);
     }
     oss << "]";
+    return oss.str();
+}
+
+std::string BackendRegistry::DescribeAllCapabilitiesToJson(const HardwareInfo& hw) const {
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < backends_.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << VmmCapabilityToJson(backends_[i]->DescribeCapabilities(hw));
+    }
+    oss << "]";
+    return oss.str();
+}
+
+ErrorInfo BuildNotImplementedStatus(const std::string& component) {
+    return ErrorInfo::Make(
+        ErrorCode::NOT_IMPLEMENTED,
+        component + " is NOT_IMPLEMENTED in this build (requires a supported ARM64 hypervisor backend with legitimate UEFI Secure Boot and TPM 2.0).");
+}
+
+std::string VmmCapabilityToJson(const VmmCapabilityDescriptor& d) {
+    std::ostringstream oss;
+    oss << "{"
+        << "\"backendId\":" << json::Quote(d.backendId) << ","
+        << "\"supportsArm64El1El2\":" << (d.supportsArm64El1El2 ? "true" : "false") << ","
+        << "\"supportsVirtioBlk\":" << (d.supportsVirtioBlk ? "true" : "false") << ","
+        << "\"supportsVirtioNet\":" << (d.supportsVirtioNet ? "true" : "false") << ","
+        << "\"supportsVirtioInput\":" << (d.supportsVirtioInput ? "true" : "false") << ","
+        << "\"supportsVirtioGpu2d\":" << (d.supportsVirtioGpu2d ? "true" : "false") << ","
+        << "\"supportsVirtioGpu3dSigned\":" << (d.supportsVirtioGpu3dSigned ? "true" : "false") << ","
+        << "\"supportsUefiGop\":" << (d.supportsUefiGop ? "true" : "false") << ","
+        << "\"supportsSecureBootVars\":" << (d.supportsSecureBootVars ? "true" : "false") << ","
+        << "\"supportsAcpiTpm2Crb\":" << (d.supportsAcpiTpm2Crb ? "true" : "false") << ","
+        << "\"vmmStatus\":" << json::Quote(d.vmmStatus) << ","
+        << "\"architectureNote\":" << json::Quote(d.architectureNote)
+        << "}";
     return oss.str();
 }
 

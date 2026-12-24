@@ -98,4 +98,8 @@ object NativeBridge {
     ): String
 
     external fun nativeAnalyzeIsoBoot(path: String): String
+    external fun nativeValidateVirtualDisk(path: String): String
+    external fun nativeGetUefiFirmwareCatalogJson(): String
+    external fun nativeGetSoftwareTpmCatalogJson(): String
+    external fun nativeGetVmmCapabilitiesJson(): String
 }

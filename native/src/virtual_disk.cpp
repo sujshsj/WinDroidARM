@@ -480,4 +480,270 @@ std::string VirtualDiskManager::ToJson(const VirtualDiskInfo& info) {
     return oss.str();
 }
 
+Result<GptValidationReport> VirtualDiskManager::ValidateGptDisk(const std::string& path) {
+    GptValidationReport report;
+    report.path = path;
+
+    struct stat st{};
+    if (stat(path.c_str(), &st) != 0) {
+        report.errors.push_back("Disk image does not exist: " + path);
+        report.summary = "FAIL: Disk image not found.";
+        return Result<GptValidationReport>::Ok(report);
+    }
+    report.fileExists = true;
+    report.virtualSizeBytes = static_cast<uint64_t>(st.st_size);
+    report.allocatedBytes = static_cast<uint64_t>(st.st_blocks) * 512ULL;
+
+    const int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0) {
+        report.errors.push_back("Unable to open disk image: " + std::string(std::strerror(errno)));
+        report.summary = "FAIL: Disk image unreadable.";
+        return Result<GptValidationReport>::Ok(report);
+    }
+
+    uint8_t magic[4]{};
+    if (report.virtualSizeBytes >= 4 && ReadAllAt(fd, magic, 4, 0) &&
+        magic[0] == 'Q' && magic[1] == 'F' && magic[2] == 'I' && magic[3] == 0xFBu) {
+        close(fd);
+        report.isRawFormat = false;
+        report.errors.push_back("QCOW2 format detected; direct raw GPT table validation requires RAW format.");
+        report.summary = "SKIPPED: QCOW2 image (GPT validation applies to RAW disk images).";
+        return Result<GptValidationReport>::Ok(report);
+    }
+
+    report.isRawFormat = true;
+    if (report.virtualSizeBytes < 68ULL * kSector || (report.virtualSizeBytes % kSector) != 0) {
+        close(fd);
+        report.errors.push_back("Image size must be sector-aligned and at least 68 sectors (34 KiB).");
+        report.summary = "FAIL: Invalid RAW disk size.";
+        return Result<GptValidationReport>::Ok(report);
+    }
+
+    const uint64_t totalLbas = report.virtualSizeBytes / kSector;
+    const uint64_t lastLba = totalLbas - 1;
+
+    // 1. Protective MBR (LBA 0)
+    std::array<uint8_t, kSector> mbr{};
+    if (ReadAllAt(fd, mbr.data(), mbr.size(), 0) && mbr[510] == 0x55 && mbr[511] == 0xAA) {
+        uint8_t eeCount = 0;
+        uint8_t otherCount = 0;
+        uint32_t eeStart = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            const uint8_t* p = mbr.data() + 446 + i * 16;
+            if (p[4] == 0xEE) {
+                ++eeCount;
+                eeStart = ReadLe32(p + 8);
+            } else if (p[4] != 0x00) {
+                ++otherCount;
+            }
+        }
+        report.protectiveMbrValid = (eeCount == 1 && otherCount == 0 && eeStart == 1);
+    }
+    if (!report.protectiveMbrValid) {
+        report.errors.push_back("Protective MBR invalid (requires 0x55AA signature and single 0xEE partition starting at LBA 1).");
+    }
+
+    // 2. Primary GPT header (LBA 1)
+    std::array<uint8_t, kSector> phdr{};
+    uint64_t pMyLba = 0;
+    uint64_t pAltLba = 0;
+    uint64_t pFirstUsable = 0;
+    uint64_t pLastUsable = 0;
+    uint64_t pPartLba = 0;
+    uint32_t pNumParts = 0;
+    uint32_t pPartSize = 0;
+    uint32_t pStoredPartCrc = 0;
+    if (ReadAllAt(fd, phdr.data(), phdr.size(), kSector) &&
+        std::memcmp(phdr.data(), "EFI PART", 8) == 0) {
+        const uint32_t hdrSize = ReadLe32(phdr.data() + 12);
+        const uint32_t storedCrc = ReadLe32(phdr.data() + 16);
+        if (hdrSize >= 92 && hdrSize <= kSector) {
+            auto copy = phdr;
+            WriteLe32(copy.data() + 16, 0);
+            report.primaryHeaderValid = (Crc32(copy.data(), hdrSize) == storedCrc);
+        }
+        pMyLba = ReadLe64(phdr.data() + 24);
+        pAltLba = ReadLe64(phdr.data() + 32);
+        pFirstUsable = ReadLe64(phdr.data() + 40);
+        pLastUsable = ReadLe64(phdr.data() + 48);
+        report.diskGuid = FormatGuid(phdr.data() + 56);
+        pPartLba = ReadLe64(phdr.data() + 72);
+        pNumParts = ReadLe32(phdr.data() + 80);
+        pPartSize = ReadLe32(phdr.data() + 84);
+        pStoredPartCrc = ReadLe32(phdr.data() + 88);
+    }
+    if (!report.primaryHeaderValid) {
+        report.errors.push_back("Primary GPT header (LBA 1) signature or IEEE CRC32 check failed.");
+    }
+
+    // 3. Backup GPT header (alternate LBA == lastLba)
+    std::array<uint8_t, kSector> bhdr{};
+    uint64_t bMyLba = 0;
+    uint64_t bAltLba = 0;
+    uint64_t bFirstUsable = 0;
+    uint64_t bLastUsable = 0;
+    uint64_t bPartLba = 0;
+    uint32_t bNumParts = 0;
+    uint32_t bPartSize = 0;
+    uint32_t bStoredPartCrc = 0;
+    if (ReadAllAt(fd, bhdr.data(), bhdr.size(), lastLba * kSector) &&
+        std::memcmp(bhdr.data(), "EFI PART", 8) == 0) {
+        const uint32_t bhdrSize = ReadLe32(bhdr.data() + 12);
+        const uint32_t bStoredCrc = ReadLe32(bhdr.data() + 16);
+        if (bhdrSize >= 92 && bhdrSize <= kSector) {
+            auto copy = bhdr;
+            WriteLe32(copy.data() + 16, 0);
+            report.backupHeaderValid = (Crc32(copy.data(), bhdrSize) == bStoredCrc);
+        }
+        bMyLba = ReadLe64(bhdr.data() + 24);
+        bAltLba = ReadLe64(bhdr.data() + 32);
+        bFirstUsable = ReadLe64(bhdr.data() + 40);
+        bLastUsable = ReadLe64(bhdr.data() + 48);
+        bPartLba = ReadLe64(bhdr.data() + 72);
+        bNumParts = ReadLe32(bhdr.data() + 80);
+        bPartSize = ReadLe32(bhdr.data() + 84);
+        bStoredPartCrc = ReadLe32(bhdr.data() + 88);
+    }
+    if (!report.backupHeaderValid) {
+        report.errors.push_back("Backup GPT header (last LBA) signature or IEEE CRC32 check failed.");
+    }
+
+    report.headerMirrorSymmetric =
+        report.primaryHeaderValid && report.backupHeaderValid &&
+        pMyLba == 1 && pAltLba == lastLba &&
+        bMyLba == lastLba && bAltLba == 1 &&
+        pFirstUsable == bFirstUsable && pLastUsable == bLastUsable &&
+        pNumParts == bNumParts && pPartSize == bPartSize &&
+        std::memcmp(phdr.data() + 56, bhdr.data() + 56, 16) == 0;
+    if (!report.headerMirrorSymmetric) {
+        report.errors.push_back("Primary and backup GPT headers are not mirror-symmetric.");
+    }
+
+    report.usableLbaBoundsValid =
+        pFirstUsable >= 2 && pLastUsable < lastLba && pFirstUsable <= pLastUsable;
+    if (!report.usableLbaBoundsValid) {
+        report.errors.push_back("GPT usable LBA bounds are out of range.");
+    }
+
+    // 4. Primary & backup partition entry arrays
+    std::vector<uint8_t> pEntries;
+    std::vector<uint8_t> bEntries;
+    if (pNumParts > 0 && pNumParts <= 512 && pPartSize >= 128 && pPartSize <= 1024 &&
+        bNumParts == pNumParts && bPartSize == pPartSize) {
+        const size_t arrayBytes = static_cast<size_t>(pNumParts) * pPartSize;
+        if (pPartLba * kSector + arrayBytes <= report.virtualSizeBytes) {
+            pEntries.resize(arrayBytes);
+            if (ReadAllAt(fd, pEntries.data(), arrayBytes, pPartLba * kSector)) {
+                report.primaryEntriesCrcValid = (Crc32(pEntries.data(), arrayBytes) == pStoredPartCrc);
+            }
+        }
+        if (bPartLba * kSector + arrayBytes <= report.virtualSizeBytes) {
+            bEntries.resize(arrayBytes);
+            if (ReadAllAt(fd, bEntries.data(), arrayBytes, bPartLba * kSector)) {
+                report.backupEntriesCrcValid = (Crc32(bEntries.data(), arrayBytes) == bStoredPartCrc);
+            }
+        }
+        if (!pEntries.empty() && pEntries.size() == bEntries.size()) {
+            report.entryArraysMatch = (pEntries == bEntries);
+        }
+    }
+    if (!report.primaryEntriesCrcValid) report.errors.push_back("Primary GPT partition entry array CRC32 mismatch.");
+    if (!report.backupEntriesCrcValid) report.errors.push_back("Backup GPT partition entry array CRC32 mismatch.");
+    if (!report.entryArraysMatch) report.errors.push_back("Primary and backup GPT partition entry arrays do not match byte-for-byte.");
+
+    // 5. Partition ranges, non-overlap, and Windows 11 ARM64 required GUIDs
+    struct Span { uint64_t start; uint64_t end; };
+    std::vector<Span> spans;
+    bool boundsOk = true;
+    if (!pEntries.empty() && pPartSize >= 128) {
+        for (uint32_t i = 0; i < pNumParts; ++i) {
+            const uint8_t* e = pEntries.data() + static_cast<size_t>(i) * pPartSize;
+            bool allZero = true;
+            for (size_t b = 0; b < 16; ++b) {
+                if (e[b] != 0) { allZero = false; break; }
+            }
+            if (allZero) continue;
+            ++report.partitionCount;
+            const uint64_t s = ReadLe64(e + 32);
+            const uint64_t end = ReadLe64(e + 40);
+            if (s < pFirstUsable || end > pLastUsable || end < s) {
+                boundsOk = false;
+                report.errors.push_back("Partition " + std::to_string(i + 1) + " falls outside usable LBA range.");
+            }
+            spans.push_back({s, end});
+            if (std::memcmp(e, kGuidEfiSystem.data(), 16) == 0) report.hasEfiSystemPartition = true;
+            if (std::memcmp(e, kGuidMsReserved.data(), 16) == 0) report.hasMsReservedPartition = true;
+            if (std::memcmp(e, kGuidBasicData.data(), 16) == 0) report.hasBasicDataPartition = true;
+        }
+    }
+    bool noOverlap = boundsOk;
+    for (size_t i = 0; i < spans.size() && noOverlap; ++i) {
+        for (size_t j = i + 1; j < spans.size(); ++j) {
+            if (spans[i].start <= spans[j].end && spans[j].start <= spans[i].end) {
+                noOverlap = false;
+                report.errors.push_back("Overlapping GPT partition ranges detected.");
+                break;
+            }
+        }
+    }
+    report.partitionsNonOverlapping = noOverlap && report.partitionCount > 0;
+    if (!report.hasEfiSystemPartition) report.errors.push_back("Missing EFI System Partition (ESP).");
+    if (!report.hasMsReservedPartition) report.errors.push_back("Missing Microsoft Reserved Partition (MSR).");
+    if (!report.hasBasicDataPartition) report.errors.push_back("Missing Basic Data Partition.");
+
+    close(fd);
+    report.allChecksPassed =
+        report.protectiveMbrValid &&
+        report.primaryHeaderValid &&
+        report.backupHeaderValid &&
+        report.headerMirrorSymmetric &&
+        report.primaryEntriesCrcValid &&
+        report.backupEntriesCrcValid &&
+        report.entryArraysMatch &&
+        report.usableLbaBoundsValid &&
+        report.partitionsNonOverlapping &&
+        report.hasEfiSystemPartition &&
+        report.hasMsReservedPartition &&
+        report.hasBasicDataPartition;
+
+    report.summary = report.allChecksPassed
+        ? ("PASS: GPT disk valid (" + std::to_string(report.partitionCount) +
+           " partitions, primary+backup CRCs symmetric, ESP/MSR/BasicData verified).")
+        : ("FAIL: GPT validation found " + std::to_string(report.errors.size()) + " issue(s).");
+    return Result<GptValidationReport>::Ok(report);
+}
+
+std::string VirtualDiskManager::ValidationToJson(const GptValidationReport& r) {
+    std::ostringstream oss;
+    oss << "{"
+        << "\"path\":" << json::Quote(r.path) << ","
+        << "\"fileExists\":" << (r.fileExists ? "true" : "false") << ","
+        << "\"isRawFormat\":" << (r.isRawFormat ? "true" : "false") << ","
+        << "\"protectiveMbrValid\":" << (r.protectiveMbrValid ? "true" : "false") << ","
+        << "\"primaryHeaderValid\":" << (r.primaryHeaderValid ? "true" : "false") << ","
+        << "\"backupHeaderValid\":" << (r.backupHeaderValid ? "true" : "false") << ","
+        << "\"headerMirrorSymmetric\":" << (r.headerMirrorSymmetric ? "true" : "false") << ","
+        << "\"primaryEntriesCrcValid\":" << (r.primaryEntriesCrcValid ? "true" : "false") << ","
+        << "\"backupEntriesCrcValid\":" << (r.backupEntriesCrcValid ? "true" : "false") << ","
+        << "\"entryArraysMatch\":" << (r.entryArraysMatch ? "true" : "false") << ","
+        << "\"usableLbaBoundsValid\":" << (r.usableLbaBoundsValid ? "true" : "false") << ","
+        << "\"partitionsNonOverlapping\":" << (r.partitionsNonOverlapping ? "true" : "false") << ","
+        << "\"hasEfiSystemPartition\":" << (r.hasEfiSystemPartition ? "true" : "false") << ","
+        << "\"hasMsReservedPartition\":" << (r.hasMsReservedPartition ? "true" : "false") << ","
+        << "\"hasBasicDataPartition\":" << (r.hasBasicDataPartition ? "true" : "false") << ","
+        << "\"allChecksPassed\":" << (r.allChecksPassed ? "true" : "false") << ","
+        << "\"virtualSizeBytes\":" << r.virtualSizeBytes << ","
+        << "\"allocatedBytes\":" << r.allocatedBytes << ","
+        << "\"partitionCount\":" << r.partitionCount << ","
+        << "\"diskGuid\":" << json::Quote(r.diskGuid) << ","
+        << "\"summary\":" << json::Quote(r.summary) << ","
+        << "\"errors\":[";
+    for (size_t i = 0; i < r.errors.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << json::Quote(r.errors[i]);
+    }
+    oss << "]}";
+    return oss.str();
+}
+
 } // namespace windroid

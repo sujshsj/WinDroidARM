@@ -63,5 +63,15 @@ int main() {
     W_CHECK(userspace != nullptr);
     W_CHECK(userspace->Probe(armHw).availability == BackendAvailability::NOT_IMPLEMENTED);
 
+    // Modular VMM capability descriptors & NOT_IMPLEMENTED honesty
+    const std::string capsJson = reg.DescribeAllCapabilitiesToJson(armHw);
+    W_CHECK(capsJson.find("\"vmmStatus\":\"NOT_IMPLEMENTED\"") != std::string::npos);
+    W_CHECK(BuildNotImplementedStatus("SampleVmm").code == ErrorCode::NOT_IMPLEMENTED);
+
+    // Dynamic backend plugin registration check
+    const size_t before = reg.BackendCount();
+    reg.RegisterBackend(std::make_unique<UserspaceArm64Backend>());
+    W_CHECK(reg.BackendCount() == before + 1);
+
     return wtest::Summary("test_vm_backends");
 }

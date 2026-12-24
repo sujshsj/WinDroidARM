@@ -68,6 +68,26 @@ class VmWorkspaceManager(private val context: Context) {
                 .getOrElse { VirtualDiskSnapshot(error = "Failed parsing native disk result: ${it.message}") }
         }
 
+    suspend fun validateGptDisk(diskPath: String): org.windroid.arm.nativecore.GptValidationSnapshot =
+        withContext(Dispatchers.IO) {
+            if (!NativeBridge.isLoaded) {
+                return@withContext org.windroid.arm.nativecore.GptValidationSnapshot(
+                    path = diskPath,
+                    summary = "Native library not loaded.",
+                    errors = listOf("Native library not loaded.")
+                )
+            }
+            val raw = NativeBridge.nativeValidateVirtualDisk(diskPath)
+            runCatching { NativeJsonParser.parseGptValidation(raw) }
+                .getOrElse {
+                    org.windroid.arm.nativecore.GptValidationSnapshot(
+                        path = diskPath,
+                        summary = "Failed parsing GPT validation: ${it.message}",
+                        errors = listOf(it.message ?: "Parse error")
+                    )
+                }
+        }
+
     suspend fun importFirmware(uri: Uri, isVarsTemplate: Boolean): UefiFirmwareSnapshot =
         withContext(Dispatchers.IO) {
             val displayName = resolveDisplayName(uri)

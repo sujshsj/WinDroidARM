@@ -25,14 +25,17 @@ import org.windroid.arm.iso.IsoStatus
 import org.windroid.arm.iso.OfficialMicrosoftDownloadPolicy
 import org.windroid.arm.iso.WindowsIsoManager
 import org.windroid.arm.nativecore.BootPreflightReportSnapshot
+import org.windroid.arm.nativecore.CatalogEntrySnapshot
 import org.windroid.arm.nativecore.CompatProfileEntry
 import org.windroid.arm.nativecore.FullDeviceReport
+import org.windroid.arm.nativecore.GptValidationSnapshot
 import org.windroid.arm.nativecore.IsoBootAnalysisSnapshot
 import org.windroid.arm.nativecore.NativeBridge
 import org.windroid.arm.nativecore.NativeJsonParser
 import org.windroid.arm.nativecore.UefiFirmwareSnapshot
 import org.windroid.arm.nativecore.VirtualDiskSnapshot
 import org.windroid.arm.nativecore.VmConfiguration
+import org.windroid.arm.nativecore.VmmCapabilitySnapshot
 import org.windroid.arm.vm.AvfRuntimeProbe
 import org.windroid.arm.vm.VmController
 import org.windroid.arm.vm.VmWorkspaceManager
@@ -45,14 +48,19 @@ data class MainUiState(
     val nativeLoaded: Boolean = NativeBridge.isLoaded,
     val report: FullDeviceReport = FullDeviceReport(),
     val compatProfiles: List<CompatProfileEntry> = emptyList(),
+    val uefiCatalog: List<CatalogEntrySnapshot> = emptyList(),
+    val tpmCatalog: List<CatalogEntrySnapshot> = emptyList(),
+    val vmmCapabilities: List<VmmCapabilitySnapshot> = emptyList(),
     val isoStatus: IsoStatus = IsoStatus(),
     val isoBootAnalysis: IsoBootAnalysisSnapshot? = null,
     val virtualDisk: VirtualDiskSnapshot? = null,
+    val gptValidation: GptValidationSnapshot? = null,
     val uefiCode: UefiFirmwareSnapshot? = null,
     val uefiVars: UefiFirmwareSnapshot? = null,
     val swtpmSocketPath: String = "",
     val bootPreflight: BootPreflightReportSnapshot = BootPreflightReportSnapshot(),
     val showLaunchSpecDialog: Boolean = false,
+    val showCatalogDialog: Boolean = false,
     val canResumeSavedDownload: Boolean = false,
     val isMeteredNetwork: Boolean = false,
     val availableIsoStorageBytes: Long = 0L,
@@ -173,6 +181,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val parsed = runCatching { NativeJsonParser.parseFullReport(raw) }.getOrNull()
             val profilesRaw = NativeBridge.nativeGetCompatProfilesJson()
             val profiles = runCatching { NativeJsonParser.parseCompatProfiles(profilesRaw) }.getOrDefault(emptyList())
+            val uefiCat = runCatching { NativeJsonParser.parseCatalogEntries(NativeBridge.nativeGetUefiFirmwareCatalogJson()) }.getOrDefault(emptyList())
+            val tpmCat = runCatching { NativeJsonParser.parseCatalogEntries(NativeBridge.nativeGetSoftwareTpmCatalogJson()) }.getOrDefault(emptyList())
+            val vmmCaps = runCatching { NativeJsonParser.parseVmmCapabilities(NativeBridge.nativeGetVmmCapabilitiesJson()) }.getOrDefault(emptyList())
             val logs = NativeBridge.nativeGetRecentLogs(200)
             val hasBackend = parsed?.let { VmController.hasAccessibleBackend(it.backends) } ?: false
 
@@ -181,6 +192,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isScanning = false,
                     report = parsed ?: it.report,
                     compatProfiles = profiles,
+                    uefiCatalog = uefiCat,
+                    tpmCatalog = tpmCat,
+                    vmmCapabilities = vmmCaps,
                     avfProbeSummary = avf.summary,
                     availableIsoStorageBytes = isoManager.availableStorageBytes(),
                     isMeteredNetwork = isActiveNetworkMetered(),
@@ -317,11 +331,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 showVerifyDialog = false,
-                isoStatus = it.isoStatus.copy(state = IsoState.VERIFYING, message = "Computing SHA-256 and inspecting ISO-9660/UDF headers...")
+                isoStatus = it.isoStatus.copy(state = IsoState.VERIFYING, message = "Inspecting ISO-9660/UDF headers and computing SHA-256 (0%)…")
             )
         }
         viewModelScope.launch {
-            val result = isoManager.verifyIso(path, expectedSha256)
+            val result = isoManager.verifyIso(path, expectedSha256) { done, total ->
+                val pct = if (total > 0) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
+                val doneMb = done / (1024L * 1024L)
+                val totalMb = total / (1024L * 1024L)
+                _uiState.update {
+                    it.copy(
+                        isoStatus = it.isoStatus.copy(
+                            state = IsoState.VERIFYING,
+                            message = "Computing SHA-256 ($pct%) — $doneMb / $totalMb MiB…"
+                        )
+                    )
+                }
+            }
             _uiState.update { it.copy(isoStatus = result, statusBanner = result.message) }
         }
     }
@@ -409,7 +435,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isoStatus = snap.isoStatus,
                 fallbackLogs = snap.logsText,
                 preflight = snap.bootPreflight,
-                isoBootAnalysis = snap.isoBootAnalysis
+                isoBootAnalysis = snap.isoBootAnalysis,
+                gptValidation = snap.gptValidation
             )
             _uiState.update {
                 it.copy(
@@ -434,7 +461,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isoStatus = snap.isoStatus,
                 fallbackLogs = snap.logsText,
                 preflight = snap.bootPreflight,
-                isoBootAnalysis = snap.isoBootAnalysis
+                isoBootAnalysis = snap.isoBootAnalysis,
+                gptValidation = snap.gptValidation
             )
             _uiState.update {
                 it.copy(
@@ -464,7 +492,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 nativeLogs = nativeLogs,
                 appLogcat = logcat,
                 preflight = snap.bootPreflight,
-                isoBootAnalysis = snap.isoBootAnalysis
+                isoBootAnalysis = snap.isoBootAnalysis,
+                gptValidation = snap.gptValidation
             )
             _uiState.update {
                 it.copy(
@@ -485,6 +514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     isPreparingAsset = false,
                     virtualDisk = if (result.error.isBlank()) result else it.virtualDisk,
+                    gptValidation = null,
                     statusBanner = if (result.error.isBlank()) {
                         "Created sparse GPT disk (${diskGb} GiB virtual, ${result.allocatedBytes / 1024} KiB on disk)."
                     } else {
@@ -492,9 +522,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
+            if (result.error.isBlank()) {
+                validateGptDisk()
+            } else {
+                runBootPreflightTest()
+            }
+        }
+    }
+
+    fun validateGptDisk() {
+        val diskPath = _uiState.value.virtualDisk?.path.orEmpty()
+        if (diskPath.isBlank()) {
+            _uiState.update { it.copy(statusBanner = "Create a GPT disk first before validating.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPreparingAsset = true, statusBanner = "Validating GPT headers, CRCs, mirror symmetry, and partitions…") }
+            val valResult = workspace.validateGptDisk(diskPath)
+            _uiState.update {
+                it.copy(
+                    isPreparingAsset = false,
+                    gptValidation = valResult,
+                    statusBanner = valResult.summary
+                )
+            }
             runBootPreflightTest()
         }
     }
+
+    fun setCatalogDialog(open: Boolean) = _uiState.update { it.copy(showCatalogDialog = open) }
 
     fun importUefiFirmware(uri: Uri, isVarsTemplate: Boolean) {
         viewModelScope.launch {

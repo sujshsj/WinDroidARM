@@ -107,10 +107,14 @@ class BackendRegistry {
 public:
     BackendRegistry();
 
+    void RegisterBackend(std::unique_ptr<IVmBackend> backend);
+    size_t BackendCount() const { return backends_.size(); }
+
     std::vector<VmBackendInfo> ProbeAll(const HardwareInfo& hw) const;
     IVmBackend* FindBackend(BackendType type);
     IVmBackend* SelectBestBackend(const HardwareInfo& hw, BackendType preferred = BackendType::NONE);
     std::string ProbeAllToJson(const HardwareInfo& hw) const;
+    std::string DescribeAllCapabilitiesToJson(const HardwareInfo& hw) const;
 
 private:
     std::vector<std::unique_ptr<IVmBackend>> backends_;

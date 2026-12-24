@@ -7,21 +7,21 @@ Command: `ctest --test-dir native/build-host --output-on-failure`
 | Suite | Checks | Result | Coverage |
 |---|---|---|---|
 | `test_core` | 32 | **PASS** | `Logger` ring cap, `SessionManager` transitions, `RecoveryManager` backoff/breaker/non-retryable filtering, `ResourceManager` budget & leak checks, `PerformanceEngine` frame pacing & thermal vCPU caps |
-| `test_scanner_compat` | 29 | **PASS** | ARM64 `/proc/cpuinfo` & `/proc/meminfo` parsing, SoC vendor inference (incl. `SM6375` -> `Qualcomm`), `CompatibilityDatabase` profile matching, dynamic unknown-ARM64 evaluation, anti-overclaim invariants |
-| `test_vm_backends` | 20 | **PASS** | `VmConfig` policy validation (ARM64, RAM <=75%, Secure Boot/TPM 2.0 locked ON, experimental 3D blocked), `BackendRegistry` honest `NOT_AVAILABLE` / `NOT_IMPLEMENTED` / `HARDWARE_ONLY_NO_PERMISSION` reporting |
+| `test_scanner_compat` | 104 | **PASS** | ARM64 `/proc/cpuinfo` & `/proc/meminfo` parsing, SoC vendor inference, **18-profile** anti-overclaim invariants (ZERO claim Windows boot/3D accel), Dimensity/Exynos/Pixel 9/SM6375/SM8650 matching |
+| `test_vm_backends` | 23 | **PASS** | `VmConfig` policy validation, modular `RegisterBackend`, `VmmCapabilityDescriptor` JSON, `BuildNotImplementedStatus`, honest backend reporting |
 | `test_iso_verifier` | 14 | **PASS** | NIST FIPS 180-4 SHA-256 test vectors, constant-time checksum compare, synthetic ISO-9660 PVD parsing & file inspection |
 | `test_iso_boot_analyzer` | 21 | **PASS** | Strictly read-only ISO-9660 El Torito Boot Record/Catalog (UEFI `0xEF`), ECMA-167 UDF AVDP, FAT12/16 `EFI/BOOT/BOOTAA64.EFI`, PE32+ `0xAA64`/`Subsystem=10`/Authenticode `DataDirectory[4]`, `canRunDirectlyWithoutHypervisor == false` invariant |
 | `test_display_input` | 19 | **PASS** | `DisplayBuffer` dimension checks, stride packing, dirty-rect clamping, `InputEventQueue` bounded FIFO drop count |
 | `test_vulkan_m0` | 17 | **PASS** | Embedded SPIR-V magic/size checks, `VulkanDetector` version/vendor formatters, live host Vulkan probe, safe host `AttachSurface` rejection, JSON serialization, zero resource leaks |
-| `test_virtual_disk` | 22 | **PASS** | IEEE CRC32 vector, sparse 24 GiB raw GPT disk creation (Protective MBR, primary+backup GPT, ESP/MSR/BasicData), QCOW2 v3 header inspection |
-| `test_uefi_tpm_preflight` | 20 | **PASS** | Synthetic & real EDK2 `AAVMF_CODE.ms.fd` / `AAVMF_VARS.ms.fd` page-aligned `_FVH` checksum validation, NVRAM clone, TPM probe honesty, 10-gate `BootPreflightChecker` (with `IsoBootAnalyzer` + native AVF/`crosvm` spec), policy enforcement |
+| `test_virtual_disk` | 40 | **PASS** | IEEE CRC32 vector, sparse 24 GiB raw GPT creation, **deep `ValidateGptDisk()`** (MBR, primary+backup CRCs, mirror symmetry, byte-for-byte array equality, overlap check, corruption detection), QCOW2 v3 header inspection |
+| `test_uefi_tpm_preflight` | 53 | **PASS** | Synthetic & real EDK2 `_FVH` validation, NVRAM clone, **UEFI SPDX catalog** (`BSD-2-Clause-Patent`, `bundledInApk=false`), **software TPM 2.0 catalog** (`BSD-3-Clause`, `NOT_IMPLEMENTED`), **TPM2 header framing validator**, `UnavailableSwtpmBackend` honesty, 10-gate `BootPreflightChecker` |
 
-**Total Native Checks**: **194/194 PASS (9/9 suites, 0.16s)**.
+**Total Native Checks**: **323/323 PASS (9/9 suites, 0.17s)**.
 
 ## Static Analysis
 
 - `cppcheck --enable=warning,performance,portability --std=c++20 -I native/include --quiet native/src`
-- Re-run after adding `iso_boot_analyzer` and updating `hardware_detector` / `boot_preflight` / `vm_backends`: **0 findings**.
+- Re-run for `v0.4.0-m3`: **0 findings**.
 
 ## Shader Compilation
 
@@ -31,7 +31,7 @@ Command: `ctest --test-dir native/build-host --output-on-failure`
 
 ## Historical Host-VM EDK2 ARM64 UEFI + TPM 2.0 + Sparse GPT Disk Smoke Test (Non-Windows)
 
-> Note: As of `v0.3.0-m2`, **QEMU is not used or referenced inside WinDroid ARM app launch specs** (native AVF / `crosvm` specs only). The test below is preserved solely as historical validation of our generated GPT disk, `_FVH` firmware parser, and TPM 2.0 handshake.
+> Note: As of `v0.3.0-m2`+, **QEMU is not used or referenced inside WinDroid ARM app launch specs** (native AVF / `crosvm` specs only). The test below is preserved solely as historical validation of our generated GPT disk, `_FVH` firmware parser, and TPM 2.0 handshake.
 
 Verified on `v0.2.0-m1` inside this Ubuntu 24.04 VM using `qemu-system-aarch64` `8.2.2`, `qemu-efi-aarch64` `2024.02`, and `swtpm` `0.7.3`:
 
@@ -47,9 +47,9 @@ Command: `gradle --no-daemon testDebugUnitTest`
 
 | Suite | Tests | Failures | Errors | Skipped | Time |
 |---|---|---|---|---|---|
-| `org.windroid.arm.VmAndIsoUnitTest` | 7 | 0 | 0 | 0 | 0.352s |
+| `org.windroid.arm.VmAndIsoUnitTest` | 8 | 0 | 0 | 0 | 0.302s |
 
-Includes `VirtualDisk`/`UefiFirmware`/`BootPreflight` (AVF/`crosvm` spec) JSON parsers, `LogExportManager` URL redaction/formatting, `OfficialMicrosoftDownloadPolicy` allowlist/spoof-rejection, ISO detection, filename sanitization, metered warning, `VmController` security policies, and `NativeJsonParser` tests.
+Includes `PersistedIsoVerification` file matching + strict 64-hex SHA-256 validation, `GptValidation`/`CatalogEntry`/`VmmCapability`/`VirtualDisk`/`UefiFirmware`/`BootPreflight` JSON parsers, `LogExportManager` URL redaction/formatting, `OfficialMicrosoftDownloadPolicy`, `VmController` security policies, and `NativeJsonParser` tests.
 
 ## Physical Android Device Tests (Xiaomi `25057RN09I` — `SM6375`, Android 16 / API 36)
 

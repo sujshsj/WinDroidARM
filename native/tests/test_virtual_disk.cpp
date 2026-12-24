@@ -38,6 +38,47 @@ int main() {
         const std::string json = VirtualDiskManager::ToJson(d);
         W_CHECK(json.find("\"hasEfiSystemPartition\":true") != std::string::npos);
         W_CHECK(json.find("C12A7328-F81F-11D2-BA4B-00A0C93EC93B") != std::string::npos);
+
+        // Deep GPT validation on valid sparse disk
+        auto validRep = VirtualDiskManager::ValidateGptDisk(path);
+        W_CHECK(validRep.HasValue());
+        const auto& r = validRep.Value();
+        W_CHECK(r.allChecksPassed);
+        W_CHECK(r.protectiveMbrValid);
+        W_CHECK(r.primaryHeaderValid);
+        W_CHECK(r.backupHeaderValid);
+        W_CHECK(r.headerMirrorSymmetric);
+        W_CHECK(r.primaryEntriesCrcValid);
+        W_CHECK(r.backupEntriesCrcValid);
+        W_CHECK(r.entryArraysMatch);
+        W_CHECK(r.usableLbaBoundsValid);
+        W_CHECK(r.partitionsNonOverlapping);
+        W_CHECK(r.hasEfiSystemPartition && r.hasMsReservedPartition && r.hasBasicDataPartition);
+        W_CHECK(VirtualDiskManager::ValidationToJson(r).find("\"allChecksPassed\":true") != std::string::npos);
+
+        // Corrupt a byte in the backup partition entry array and verify validator catches it
+        {
+            std::fstream mod(path, std::ios::in | std::ios::out | std::ios::binary);
+            const uint64_t backupEntryOff = (24ULL * 1024ULL * 1024ULL * 1024ULL) - (33ULL * 512ULL);
+            mod.seekp(static_cast<std::streamoff>(backupEntryOff + 10));
+            const char bad = static_cast<char>(0xFF);
+            mod.write(&bad, 1);
+        }
+        auto corruptRep = VirtualDiskManager::ValidateGptDisk(path);
+        W_CHECK(corruptRep.HasValue());
+        W_CHECK(!corruptRep.Value().allChecksPassed);
+        W_CHECK(!corruptRep.Value().backupEntriesCrcValid);
+        W_CHECK(!corruptRep.Value().entryArraysMatch);
+
+        // Corrupt Protective MBR partition type (0xEE -> 0x83)
+        {
+            std::fstream mod(path, std::ios::in | std::ios::out | std::ios::binary);
+            mod.seekp(446 + 4);
+            const char bad = static_cast<char>(0x83);
+            mod.write(&bad, 1);
+        }
+        auto badMbrRep = VirtualDiskManager::ValidateGptDisk(path);
+        W_CHECK(badMbrRep.HasValue() && !badMbrRep.Value().protectiveMbrValid);
     }
     std::remove(path.c_str());
 

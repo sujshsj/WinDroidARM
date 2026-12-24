@@ -45,6 +45,21 @@ struct VmBackendInfo {
     std::vector<std::string> missingPrerequisites;
 };
 
+struct VmmCapabilityDescriptor {
+    std::string backendId;
+    bool supportsArm64El1El2 = false;
+    bool supportsVirtioBlk = false;
+    bool supportsVirtioNet = false;
+    bool supportsVirtioInput = false;
+    bool supportsVirtioGpu2d = false;
+    bool supportsVirtioGpu3dSigned = false;
+    bool supportsUefiGop = false;
+    bool supportsSecureBootVars = false;
+    bool supportsAcpiTpm2Crb = false;
+    std::string vmmStatus = "NOT_IMPLEMENTED"; // Strictly NOT_IMPLEMENTED until real VMM runner exists
+    std::string architectureNote;
+};
+
 class IVmBackend {
 public:
     virtual ~IVmBackend() = default;
@@ -52,6 +67,14 @@ public:
     virtual BackendType Type() const = 0;
     virtual std::string Name() const = 0;
     virtual VmBackendInfo Probe(const HardwareInfo& hw) const = 0;
+
+    virtual VmmCapabilityDescriptor DescribeCapabilities(const HardwareInfo&) const {
+        VmmCapabilityDescriptor d;
+        d.backendId = ToString(Type());
+        d.vmmStatus = "NOT_IMPLEMENTED";
+        d.architectureNote = "Backend interface registered; live VMM execution engine is NOT_IMPLEMENTED.";
+        return d;
+    }
 
     virtual ErrorInfo Configure(const VmConfig& config) = 0;
     virtual ErrorInfo Start() = 0;
@@ -65,6 +88,8 @@ public:
 };
 
 ErrorInfo ValidateVmConfig(const VmConfig& config, const HardwareInfo& hw);
+ErrorInfo BuildNotImplementedStatus(const std::string& component);
 std::string VmBackendInfoToJson(const VmBackendInfo& info);
+std::string VmmCapabilityToJson(const VmmCapabilityDescriptor& desc);
 
 } // namespace windroid

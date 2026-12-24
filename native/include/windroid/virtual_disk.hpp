@@ -45,6 +45,31 @@ struct VirtualDiskInfo {
     std::string note;
 };
 
+struct GptValidationReport {
+    std::string path;
+    bool fileExists = false;
+    bool isRawFormat = false;
+    bool protectiveMbrValid = false;
+    bool primaryHeaderValid = false;
+    bool backupHeaderValid = false;
+    bool headerMirrorSymmetric = false;
+    bool primaryEntriesCrcValid = false;
+    bool backupEntriesCrcValid = false;
+    bool entryArraysMatch = false;
+    bool usableLbaBoundsValid = false;
+    bool partitionsNonOverlapping = false;
+    bool hasEfiSystemPartition = false;
+    bool hasMsReservedPartition = false;
+    bool hasBasicDataPartition = false;
+    bool allChecksPassed = false;
+    uint64_t virtualSizeBytes = 0;
+    uint64_t allocatedBytes = 0;
+    uint32_t partitionCount = 0;
+    std::string diskGuid;
+    std::vector<std::string> errors;
+    std::string summary;
+};
+
 class VirtualDiskManager {
 public:
     static constexpr uint32_t kSectorSize = 512;
@@ -60,9 +85,14 @@ public:
 
     static Result<VirtualDiskInfo> InspectDisk(const std::string& path);
 
+    // Performs strict UEFI GPT structural validation: MBR, header CRCs, LBA mirror symmetry,
+    // primary vs backup partition array equality, overlap detection, and ESP/MSR/BasicData checks.
+    static Result<GptValidationReport> ValidateGptDisk(const std::string& path);
+
     static uint32_t Crc32(const uint8_t* data, size_t size);
     static std::string FormatGuid(const uint8_t raw[16]);
     static std::string ToJson(const VirtualDiskInfo& info);
+    static std::string ValidationToJson(const GptValidationReport& report);
 };
 
 } // namespace windroid

@@ -4,13 +4,26 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace windroid {
+
+struct UefiFirmwareCatalogEntry {
+    std::string id;
+    std::string name;
+    std::string role;          // "CODE", "VARS_TEMPLATE", or "AVF_PVMFW"
+    std::string license;       // Verified SPDX license
+    std::string sourceUrl;
+    bool supportsSecureBoot = false;
+    bool windows11Compatible = false;
+    bool bundledInApk = false; // Never bundle unlicensed or 64 MiB blobs inside APK
+    std::string notes;
+};
 
 struct UefiFirmwareInfo {
     std::string path;
     uint64_t fileSizeBytes = 0;
-    bool hasFirmwareVolumeHeader = false; // "_FVH" signature at 0x28
+    bool hasFirmwareVolumeHeader = false; // "_FVH" signature at page-aligned + 0x28
     bool headerChecksumValid = false;
     uint64_t fvLengthBytes = 0;
     std::string fileSystemGuid;
@@ -44,6 +57,8 @@ public:
         const std::string& destPath,
         bool overwrite = false);
 
+    static std::vector<UefiFirmwareCatalogEntry> GetLegitimateCatalog();
+    static std::string CatalogToJson();
     static std::string ToJson(const UefiFirmwareInfo& info);
 };
 
